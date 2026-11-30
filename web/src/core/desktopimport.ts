@@ -66,10 +66,12 @@ export function provenanceTag(e: DesktopExperiment): string {
 export class MarkerResolver {
   readonly created: Marker[] = [];
   private cache = new Map<string, Marker | null>();
-  constructor(
-    private existing: Marker[],
-    private desktop: DesktopMarker[],
-  ) {}
+  private existing: Marker[];
+  private desktop: DesktopMarker[];
+  constructor(existing: Marker[], desktop: DesktopMarker[]) {
+    this.existing = existing;
+    this.desktop = desktop;
+  }
 
   desktopMarker(name: string): DesktopMarker | undefined {
     return this.desktop.find((m) => m.name === name) ?? this.desktop.find((m) => norm(m.name) === norm(name));
@@ -111,7 +113,10 @@ export class MarkerResolver {
 
 export class LabResolver {
   readonly created: Lab[] = [];
-  constructor(private existing: Lab[]) {}
+  private existing: Lab[];
+  constructor(existing: Lab[]) {
+    this.existing = existing;
+  }
   resolve(lab: { name: string; city: string; country: string } | null): string | null {
     if (!lab || !lab.name.trim()) return null;
     const pool = [...this.existing, ...this.created];

@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { decodeTiff } from '../ui/imageio';
 import { decodeText, logicalPath, parseDerbyCsv, parseNumberLines, parseRoiBounds, readDesktopArchive, DesktopFormatError } from './desktop';
@@ -9,7 +7,10 @@ import type { GrayImage } from './types';
 import { readZip, type ArchiveFile } from './zip';
 
 // Archives built by scripts/desktop-fixtures/GenerateDesktopFixtures.java with ImageJ and java.util.zip.
-const sample = (name: string) => readFileSync(resolve(__dirname, '../../public/samples', name));
+// (node:fs is imported dynamically: the app's TypeScript configuration has no Node types.)
+const nodeFs = 'node:fs';
+const { readFileSync } = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(p: URL): Uint8Array };
+const sample = (name: string) => readFileSync(new URL(`../../public/samples/${name}`, import.meta.url));
 
 const deps: DesktopImportDeps = {
   decodeImage: async (path, bytes) => (/\.tiff?$/i.test(path) ? decodeTiff(bytes.slice().buffer) : null),

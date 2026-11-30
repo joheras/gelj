@@ -118,7 +118,7 @@ export function decodeText(bytes: Uint8Array): string {
   } catch {
     s = new TextDecoder('windows-1252').decode(bytes);
   }
-  return s.replace(/^﻿/, '');
+  return s.replace(/^\uFEFF/, '');
 }
 
 /**
