@@ -125,7 +125,7 @@ export function unwrapRecord(kind: Kind, rid: string, data: unknown): AnyRecord 
 }
 
 export function recordName(kind: Kind, r: AnyRecord): string {
-  const label = 'name' in r ? r.name : 'type' in r ? r.type : r.id;
+  const label = 'name' in r ? r.name : r.type;
   const short = label.replace(/[\\/:*?"<>|]+/g, '_').slice(0, 60);
   return `${kind.replace(/s$/, '')} - ${short} - ${r.id.replace(/\//g, '_')}.json`;
 }
@@ -309,11 +309,10 @@ function label(r: AnyRecord): string {
 
 /** Errors that must stop the sync (to be retried later) rather than skip one record. */
 export class DriveError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
+  readonly status: number;
+  constructor(message: string, status: number) {
     super(message);
+    this.status = status;
   }
 }
 

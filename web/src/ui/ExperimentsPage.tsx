@@ -4,7 +4,9 @@ import { SAMPLE_PROFILES, syntheticGel } from '../core/synthetic';
 import type { Experiment, Lab, Marker } from '../core/types';
 import { deleteExperiment, exportBackup, getDefaultLabId, importBackup } from '../storage/db';
 import { BandTableImport } from './BandTableImport';
+import { driveEnabled } from '../drive/config';
 import { DesktopImport } from './DesktopImport';
+import { ShareDialog } from './DrivePanel';
 import { downloadText, fileToGray, safeFilename } from './imageio';
 import { newWork, type WorkState } from './experimentio';
 
@@ -24,6 +26,8 @@ export function ExperimentsPage({ experiments, markers, labs, onNew, onOpen, not
   const [error, setError] = useState<string | null>(null);
   const [bandTable, setBandTable] = useState(false);
   const [desktop, setDesktop] = useState(false);
+  /** Experiments preselected in the Drive share dialog (null = closed). */
+  const [sharing, setSharing] = useState<string[] | null>(null);
 
   const openImage = async (file: File) => {
     setError(null);
@@ -124,7 +128,13 @@ export function ExperimentsPage({ experiments, markers, labs, onNew, onOpen, not
           <button onClick={exportAll} disabled={experiments.length === 0}>
             Export all
           </button>
+          {driveEnabled() && (
+            <button onClick={() => setSharing([])} disabled={experiments.length === 0} title="Share experiments with other people through Google Drive">
+              Share…
+            </button>
+          )}
         </div>
+        {sharing && <ShareDialog experiments={experiments} initial={sharing} notify={notify} onClose={() => setSharing(null)} />}
         <input
           ref={fileRef}
           type="file"
@@ -201,6 +211,7 @@ export function ExperimentsPage({ experiments, markers, labs, onNew, onOpen, not
                     {e.status === 'complete' ? 'Open' : 'Resume'}
                   </button>
                   <button onClick={() => exportOne(e)}>Export</button>
+                  {driveEnabled() && <button onClick={() => setSharing([e.id])}>Share</button>}
                   <span className="spacer" />
                   <button
                     className="danger"

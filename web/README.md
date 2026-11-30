@@ -92,6 +92,13 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
   lab. Your own lab is preselected for new experiments; labs can label dendrograms, filter lanes and are
   included in the bands CSV and in exports.
 - Opens TIFF (8/16-bit), PNG, JPEG, GIF, BMP and WebP images.
+- **Google Drive sync and sharing** (optional): sign in with Google to keep experiments, comparisons,
+  markers, labs and the reference library in a *GelJ Web* folder of your own Drive and in sync between
+  computers (incremental, works offline and catches up later, conflicts keep both versions), and share
+  experiments with other people through Drive. Only the `drive.file` permission is used and there is still no
+  server. Hidden unless the build has a Google OAuth client ID; see [docs/drive.md](docs/drive.md) for the
+  design and the Google Cloud setup. [Privacy policy](public/privacy.html) and [terms of use](public/terms.html)
+  are served at `privacy.html` and `terms.html`.
 - **Installable and offline**: after the first visit the app works with no network connection and can be
   installed as a desktop/mobile app (*Install app* in the top bar on Chrome/Edge, or the browser's install /
   *Add to Home Screen* menu). New versions are announced with a *Reload* prompt instead of being switched
@@ -109,6 +116,10 @@ npm test         # unit tests of the algorithms (src/core)
 npm run build    # static build in dist/
 ```
 
+Google Drive features need `VITE_GOOGLE_CLIENT_ID` (and `VITE_GOOGLE_API_KEY` for the Picker) at build time,
+e.g. in `.env.local`; on GitHub they come from the repository variables `GOOGLE_CLIENT_ID` and `GOOGLE_API_KEY`
+(see [docs/drive.md](docs/drive.md#setup-for-the-owner)). Without them the app is local-only.
+
 The analysis reports print the version from `package.json` and the commit of the build, taken from
 `GITHUB_SHA` (set by GitHub Actions) or `GELJ_COMMIT` (e.g. `GELJ_COMMIT=$(git rev-parse HEAD) npm run build`).
 
@@ -120,6 +131,7 @@ The analysis reports print the version from `package.json` and the commit of the
   band matching, dendrogram cut-off and bootstrap, identification against the reference library,
   band-table parsing (`bandtable.ts`).
 - `src/storage/` — IndexedDB persistence and JSON import/export.
+- `src/drive/` — optional Google Drive sync and sharing (sync algorithm, Drive REST client, Google sign-in).
 - `src/ui/` — React interface.
 - `src/pwa.ts`, `pwa/` — offline/installable app: `pwa/sw.js` is the service-worker template and
   `pwa/plugin.js` a Vite plugin that, after `vite build`, writes `dist/sw.js` with the list of all built

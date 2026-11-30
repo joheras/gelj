@@ -1,0 +1,282 @@
+# Google Drive sync and sharing
+
+GelJ Web can optionally keep its data in the user's own Google Drive, so that the same Google account sees
+its experiments on several computers, and can share experiments with other people through Drive. There is
+still no server: the browser talks directly to Google's APIs. Without a Google OAuth client ID in the build
+(see [Setup](#setup-for-the-owner)) all Drive features are hidden and the app works exactly as before.
+
+- [Design](#design)
+  - [Scope](#scope)
+  - [Sign-in](#sign-in)
+  - [Where the data lives](#where-the-data-lives)
+  - [Sync algorithm](#sync-algorithm)
+  - [Conflicts](#conflicts)
+  - [Offline and queueing](#offline-and-queueing)
+  - [Sharing](#sharing)
+  - [Code](#code)
+- [Setup for the owner](#setup-for-the-owner)
+- [Testing](#testing)
+- [Limitations and possible improvements](#limitations-and-possible-improvements)
+
+## Design
+
+### Scope
+
+Only one scope is requested: **`https://www.googleapis.com/auth/drive.file`** — access to the files the app
+creates and the files the user opens with the app (through the Google Picker). It is a *non-sensitive*
+scope, so the OAuth app needs no security assessment and only the standard brand verification to show the
+app name and logo on the consent screen.
+
+Alternatives considered:
+
+| Scope | Classification | Why not |
+| --- | --- | --- |
+| `drive.appdata` | non-sensitive | Hidden folder: the user cannot see, back up or share the files, and shared files cannot live there. |
+| `drive.readonly`, `drive` | restricted | Read the whole Drive. Need Google's restricted-scope verification and an annual third-party security assessment; far more access than needed. |
+
+`drive.file` is enough for everything GelJ Web does:
+
+- Files created by GelJ Web are visible to GelJ Web on every computer where the same account signs in (the
+  grant is per Google Cloud project, not per browser), which is what the sync needs.
+- To open a file *someone else* created (a shared experiment), the recipient picks it in the **Google
+  Picker**; picking grants the app access to that one file.
+
+The user's name and e-mail are read from `about.get` of the Drive API, which works with `drive.file`, so no
+`openid`/`email`/`profile` scopes are needed.
+
+### Sign-in
+
+[Google Identity Services, token model](https://developers.google.com/identity/oauth2/web/guides/use-token-model):
+`google.accounts.oauth2.initTokenClient` + `requestAccessToken`. The browser gets an access token valid for
+about one hour; there is no refresh token and no client secret (both would need a server).
+
+- The GIS script (`https://accounts.google.com/gsi/client`) and, for the Picker, `https://apis.google.com/js/api.js`
+  are loaded **only** when the user clicks *Sign in with Google*, *Sync now*, *Share* or *Open shared from
+  Drive* — never for users who do not opt in.
+- The token is kept in `sessionStorage` (lost when the tab/app window closes), so reloading the page does
+  not ask again within the hour.
+- When the token has expired, automatic syncs stop and the top-bar button shows *Sign in to sync*; one click
+  on *Sync now* gets a new token (usually a popup that closes by itself) and syncs. Browsers only allow the
+  popup from a click, so this cannot happen silently in the background.
+- *Sign out* revokes the token (`google.accounts.oauth2.revoke`) and turns sync off. It deletes nothing,
+  locally or in Drive; signing in again with the same account resumes incrementally.
+
+### Where the data lives
+
+```
+My Drive/
+└── GelJ Web/                                   folder, appProperties {gelj: root}
+    ├── experiment - Gel 12 - <id>.json         one file per record, appProperties
+    ├── comparison - PFGE 2026 - <id>.json        {gelj: record, kind, rid, hash}
+    ├── marker - …, lab - …, library - …
+    └── Gel 12.gelj.json                        share files, appProperties {gelj: share}
+```
+
+- **One file per record** (experiment, comparison, custom marker, laboratory, reference-library entry), so
+  only what changed is transferred. Experiments are the heavy ones (their greyscale PNG images are embedded).
+- Each file is a regular **GelJ Web backup** (`format: "gelj-web"`) holding just that record. Downloads go
+  through the same validation as *Import* (`parseBackup` in `src/storage/backup.ts`), so a corrupt or
+  hand-edited file is rejected (and skipped, with a note) instead of breaking the local database, and any
+  file can also be downloaded and imported by hand. Everything a backup carries is synced, including
+  user-defined lane fields (`laneFields`, `Lane.extra`), dendrogram colours of comparisons and the reference
+  library; new fields added to records later are carried automatically as long as `parseBackup` keeps them.
+- `appProperties` (private to the app) identify the files: the record kind and id (`rid`) and a content
+  hash. Listing uses a query on these properties, so files moved to another folder are still found.
+- Built-in markers are not synced (every copy of the app has them). The default laboratory ("my lab") is a
+  per-browser setting and is not synced.
+
+### Sync algorithm
+
+`src/drive/sync.ts`, `syncOnce()`. For every record key (`kind:id`) it compares three things:
+
+- the **local** record (hash of its canonical JSON),
+- the **remote** file (the hash written in its `appProperties` by the device that uploaded it),
+- the **base**: the local and remote hashes recorded after the last successful sync of that record
+  (kept in `localStorage`, `gelj.drive.state`, per Google account).
+
+| Local vs base | Remote vs base | Action |
+| --- | --- | --- |
+| same | same | nothing |
+| changed | same | upload (or move the Drive file to the trash if deleted locally) |
+| same | changed | download (or delete locally if the Drive file was deleted) |
+| changed | changed | conflict, see below (no conflict if both now hold the same content) |
+| new | absent | upload |
+| absent | new | download |
+
+Only the metadata of the files is listed on every sync (one `files.list` call per 1000 files); contents are
+transferred only for records that changed. Progress is saved after every record, so an interrupted sync
+resumes without repeating work.
+
+Safety rules ("never lose local data"):
+
+- A local record is overwritten or deleted only if it is unchanged since the last sync. If it is saved again
+  while the sync is downloading it, the download is discarded and the next sync treats it as a conflict.
+- Deletions in Drive move files to the **Drive trash** (recoverable for 30 days), never delete them.
+- If the GelJ Web folder has been deleted or trashed, or Drive holds none of the previously synced records,
+  the local data is uploaded again instead of being deleted.
+- A modification always wins over a deletion: a record deleted on one computer and changed on the other is
+  restored, with a note.
+- Several tabs of the app never sync at the same time (Web Locks API).
+
+### Conflicts
+
+When a record changed on two computers before either synced, **both versions are kept**:
+
+- **Experiments**: the version saved most recently (`updatedAt`) keeps the id; the other one is saved as a
+  new experiment named `<name> (conflict copy from … <date>)`.
+- **Comparisons, markers and laboratories** have no modification time: the Drive version keeps the id and
+  the local version becomes a conflict copy.
+- **Reference-library entries** (a lane's type name and a comment) cannot be duplicated, since their id is
+  the lane: this computer's version wins; the previous one remains in the file's Drive revision history.
+
+Conflict copies are uploaded on the next sync, so every computer ends up with both. Each conflict adds a
+note to *Sync notes* in the Drive panel.
+
+Last-writer-wins without copies was rejected because a gel analysis is hours of manual work; a duplicate is
+easy to delete, lost edits are not.
+
+### Offline and queueing
+
+There is no separate queue: local changes *are* the queue. Anything that differs from the base is pending,
+the count is shown in the top bar (*3 to sync*, *3 waiting* offline) and everything pending is sent by the
+next sync. A sync runs:
+
+- 5 s after the last local change (a burst of saves is sent once),
+- when the connection comes back (`online` event) and when the app returns to the foreground,
+- every 5 minutes, and on *Sync now*.
+
+Only one sync runs at a time; a change made during a sync triggers one more (`src/drive/scheduler.ts`).
+Offline, the app keeps working as before; Google's scripts and APIs are simply not reached. The service
+worker only handles requests to the app's own origin, so Google requests are never cached or intercepted.
+
+### Sharing
+
+*Share* (per experiment, or *Share…* on the Experiments page for several) writes one backup file with the
+selected experiments and their markers, laboratories and reference-library entries
+(`exportBackup(ids)`, the same as *Export*) into the GelJ Web folder, and then:
+
+- adds a **reader** permission for each e-mail address typed — Google e-mails them, with the optional message
+  and a link `https://joheras.github.io/gelj/#open=<fileId>`; and/or
+- adds an **anyone with the link** reader permission, if ticked.
+
+The share file is a snapshot: later edits are not propagated (share again to send a new version). Access is
+managed or removed in Google Drive.
+
+The **recipient** opens the link (or *Open shared from Drive…* in the Drive panel). GelJ Web asks them to
+sign in and opens the **Google Picker** — on that file when the link carries its id
+(`DocsView.setFileIds`), otherwise on files shared with them. Picking the file grants GelJ Web access to it
+under `drive.file`; it is downloaded, validated with `parseBackup`, summarised, and imported with the
+existing import (`importBackup`). If the recipient syncs, the imported experiments become theirs and are
+synced to their own Drive.
+
+Without a Picker API key the *Open shared from Drive* button is hidden; recipients can still download the
+file from Drive and use *Import*.
+
+### Code
+
+| File | Role |
+| --- | --- |
+| `src/drive/config.ts` | Build-time configuration (`VITE_GOOGLE_CLIENT_ID`, `VITE_GOOGLE_API_KEY`), scope. |
+| `src/drive/auth.ts` | On-demand script loading, GIS token client, token storage and revocation. |
+| `src/drive/client.ts` | Drive API v3 over `fetch` (list, multipart/resumable upload, download, trash, permissions). |
+| `src/drive/sync.ts` | Sync algorithm on abstract `LocalStore` / `DriveClient` interfaces (unit-tested). |
+| `src/drive/scheduler.ts` | Debounced, non-overlapping sync runs (unit-tested). |
+| `src/drive/service.ts` | State for the UI, sign-in/out, wiring to IndexedDB (`syncStore` in `db.ts`) and events. |
+| `src/drive/share.ts` | Share files, permissions, Picker, reading shared files. |
+| `src/ui/DrivePanel.tsx` | Top-bar button, Drive panel, share dialog, open-shared dialog. |
+| `public/privacy.html`, `public/terms.html` | Privacy policy and terms of use (static pages for the consent screen). |
+
+## Setup for the owner
+
+Everything below is done once, in the Google account that will own the project (ideally an institutional
+account, not a personal one). Google's console changes its layout often; the names below are those of
+late 2026 ("Google Auth Platform").
+
+1. **Fill in the placeholders** of `web/public/privacy.html` and `web/public/terms.html` (highlighted in
+   yellow: maintainer/institution, contact e-mail, effective date, licence, jurisdiction) and publish them
+   (merge to `main`). Check that <https://joheras.github.io/gelj/privacy.html> and
+   <https://joheras.github.io/gelj/terms.html> load.
+2. **Create a project** at <https://console.cloud.google.com/> → project selector → *New project* (e.g.
+   "GelJ Web"). Note the **project number** (Dashboard / project settings).
+3. **Enable the APIs**: *APIs & Services → Library* → enable **Google Drive API** and **Google Picker API**.
+4. **Consent screen**: *Google Auth Platform → Branding* (formerly *OAuth consent screen*):
+   - App name `GelJ Web`, user support e-mail, logo (optional; `web/public/icons/icon-512.png`; a logo
+     requires brand verification).
+   - App home page `https://joheras.github.io/gelj/`, privacy policy
+     `https://joheras.github.io/gelj/privacy.html`, terms of service `https://joheras.github.io/gelj/terms.html`.
+   - Authorised domain: `joheras.github.io` (you may be asked to verify ownership of the domain in Google
+     Search Console; for `github.io` subdomains this is done by adding the Search Console HTML file or meta
+     tag to the site — ask if it is needed and it can be added to `web/public/`).
+   - Developer contact e-mail.
+5. **Audience**: user type **External**. While the app is in *Testing*, only the test users listed there
+   (up to 100) can sign in, and their grants expire after 7 days — add your own accounts to try it. When it
+   works, press **Publish app** (*In production*). Because `drive.file` is non-sensitive, publishing needs no
+   security assessment; Google may still review the branding (app name, logo, links), which usually takes a
+   few days.
+6. **Data access** (scopes): *Add or remove scopes* → add `.../auth/drive.file` only. Save.
+7. **Client**: *Google Auth Platform → Clients → Create client* → type **Web application**, name
+   `GelJ Web (GitHub Pages)`:
+   - *Authorised JavaScript origins*: `https://joheras.github.io`, and for development
+     `http://localhost:5173` and `http://localhost:4173` (`npm run dev` / `npm run preview`). Origins have no
+     path, so the `/gelj/` part is not entered.
+   - *Authorised redirect URIs*: none (the token model uses a popup).
+   - Copy the **Client ID** (`<project number>-xxxx.apps.googleusercontent.com`). There is no client secret
+     to use: a browser app cannot keep one.
+8. **API key** for the Picker: *APIs & Services → Credentials → Create credentials → API key*. Edit it:
+   - *Application restrictions*: **Websites** → `https://joheras.github.io/*`, `http://localhost:5173/*`,
+     `http://localhost:4173/*`.
+   - *API restrictions*: **Restrict key** → only **Google Picker API**.
+   The key ends up in the public JavaScript (that is how Picker keys work); the restrictions are what
+   protect it.
+9. **GitHub**: repository *Settings → Secrets and variables → Actions → Variables* → *New repository
+   variable*:
+   - `GOOGLE_CLIENT_ID` = the client ID,
+   - `GOOGLE_API_KEY` = the API key.
+   (Variables rather than secrets because both are public in the built site anyway; secrets also work —
+   change `vars.` to `secrets.` in `.github/workflows/deploy-web.yml`.) The workflow passes them to the build
+   as `VITE_GOOGLE_CLIENT_ID` and `VITE_GOOGLE_API_KEY`. Re-run the *Deploy GelJ Web* workflow.
+10. **Local development**: create `web/.env.local` (ignored by git) with
+    ```
+    VITE_GOOGLE_CLIENT_ID=…apps.googleusercontent.com
+    VITE_GOOGLE_API_KEY=…
+    ```
+    and run `npm run dev`.
+
+The project number used by the Picker (`setAppId`) is taken from the client ID, so it needs no setting.
+To remove Drive from the site, delete the variables and redeploy: the buttons disappear and the app goes
+back to local-only (users' data stays in their browsers and Drives).
+
+There is no Content-Security-Policy on the site today. If one is added, it must allow
+`script-src https://accounts.google.com/gsi/client https://apis.google.com`,
+`connect-src https://www.googleapis.com https://accounts.google.com`,
+`frame-src https://accounts.google.com https://docs.google.com https://drive.google.com` and
+`style-src https://accounts.google.com`.
+
+## Testing
+
+Automated (`npm test`): `src/drive/sync.test.ts` runs the sync between several simulated computers
+sharing an in-memory Drive (first upload/download, incremental transfers, edits and deletions both ways,
+conflicts with copies, identical changes, delete-vs-edit, folder or files removed in Drive, malformed files,
+interrupted syncs, changes made during a download, pending counts, new record fields).
+`src/drive/scheduler.test.ts` covers debouncing, non-overlapping runs and retries.
+
+Needs a real Google account and client ID (not possible in development of this feature):
+
+- consent screen, sign-in popup, token expiry after an hour and *Sync now* re-authorisation, sign-out and
+  revocation;
+- real uploads (multipart, and resumable for experiments over 4 MB), listing by `appProperties`, trash;
+- two browsers/computers on the same account; offline → online;
+- sharing by e-mail and by link, the e-mail Google sends, the recipient's Picker (in particular
+  `setFileIds` preselecting the file of an `#open=` link, and picking a link-only file that is not in the
+  recipient's *Shared with me*);
+- the installed (standalone) app: GIS popups in an installed PWA window.
+
+## Limitations and possible improvements
+
+- No background sync when the token has expired (needs a click); a backend with refresh tokens would
+  remove that, at the cost of having a server.
+- Experiment images are stored as data URLs inside the JSON; a very large gel can make one file several MB.
+- Conflicts are resolved per record, not per field (two people editing different lanes of the same
+  experiment get two copies).
+- Shared files are snapshots; live collaborative editing of one experiment is not supported.
+- The Drive `changes` API could replace the full metadata listing for accounts with thousands of records.

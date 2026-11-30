@@ -1,3 +1,4 @@
+import { driveEnabled } from '../drive/config';
 import { OfflineCard } from './AppStatus';
 
 export function HelpPage() {
@@ -12,9 +13,18 @@ export function HelpPage() {
             hierarchical clustering.
           </p>
           <p className="small muted" style={{ margin: 0 }}>
-            <b>Privacy:</b> everything runs in your browser. Images and results are stored locally (IndexedDB) and are never uploaded. Use{' '}
-            <i>Export</i> on the Experiments page to back up your data or move it to another computer. After the first visit GelJ Web
-            also works offline and can be installed as an app (see <i>Offline use and storage</i> below).
+            <b>Privacy:</b> everything runs in your browser. Images and results are stored locally (IndexedDB) and are only uploaded to your
+            own Google Drive if you turn on Drive sync or sharing. Use <i>Export</i> on the Experiments page to back up your data or move it to
+            another computer. After the first visit GelJ Web also works offline and can be installed as an app (see <i>Offline use and
+            storage</i> below). Read the{' '}
+            <a href="./privacy.html" target="_blank" rel="noreferrer">
+              privacy policy
+            </a>{' '}
+            and the{' '}
+            <a href="./terms.html" target="_blank" rel="noreferrer">
+              terms of use
+            </a>
+            .
           </p>
         </div>
         <div className="card">
@@ -118,6 +128,39 @@ export function HelpPage() {
           </ul>
         </div>
         <OfflineCard />
+        {driveEnabled() && (
+          <div className="card">
+            <h3>Google Drive sync and sharing</h3>
+            <ul>
+              <li>
+                <b>Sync</b> — optional. Press the cloud button in the top bar and <i>Sign in with Google</i>: experiments, comparisons, markers,
+                laboratories and the reference library are copied to a <i>GelJ Web</i> folder in your own Google Drive and kept in sync on every
+                computer where you sign in with the same account. Only what changed is sent, a few seconds after each change, when the connection
+                returns and every few minutes; <i>Sync now</i> forces it. GelJ Web can only access the files it creates or that you open with it
+                (the <code>drive.file</code> permission).
+              </li>
+              <li>
+                <b>Offline</b> — keep working: changes are counted in the top bar and sent when you are back online. Google&apos;s sign-in lasts
+                about an hour; after that the button shows <i>Sign in to sync</i> and one click on <i>Sync now</i> continues.
+              </li>
+              <li>
+                <b>Conflicts</b> — if the same item was changed on two computers before syncing, both versions are kept: the newer keeps its name
+                and the other one becomes a <i>conflict copy</i>. An item deleted on one computer but edited on the other is restored. Deleted
+                items go to the Drive trash (recoverable for 30 days). Details are listed under <i>Sync notes</i> in the Drive panel.
+              </li>
+              <li>
+                <b>Sharing</b> — <i>Share</i> on an experiment (or <i>Share…</i> for several) saves a copy in your Drive and gives read access to
+                the people you name (Google e-mails them a link) or to anyone with the link. Recipients open the link, pick the file in
+                Google&apos;s window and import it; they can also download it from Drive and use <i>Import</i>. Later changes are not sent: share
+                again. Remove access in Google Drive.
+              </li>
+              <li>
+                <b>Sign out</b> stops syncing and revokes GelJ Web&apos;s access; nothing is deleted in this browser or in Drive. You can also
+                remove access at <a href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer">myaccount.google.com</a>.
+              </li>
+            </ul>
+          </div>
+        )}
         <div className="card">
           <h3>Reference library and identification</h3>
           <ul>

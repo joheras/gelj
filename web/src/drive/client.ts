@@ -28,7 +28,10 @@ interface FileMeta {
 }
 
 export class FetchDrive implements DriveClient {
-  constructor(private readonly token: Token) {}
+  private readonly token: Token;
+  constructor(token: Token) {
+    this.token = token;
+  }
 
   async call<T>(url: string, init: RequestInit = {}, raw = false): Promise<T> {
     const res = await fetch(url, { ...init, headers: { Authorization: `Bearer ${await this.token()}`, ...(init.headers ?? {}) } });

@@ -67,7 +67,10 @@ class Computer {
     put: async (kind, rs) => rs.forEach((r) => this.data[kind].set(r.id, structuredClone(r))),
     remove: async (kind, ids) => ids.forEach((id) => this.data[kind].delete(id)),
   };
-  constructor(readonly drive: FakeDrive) {}
+  readonly drive: FakeDrive;
+  constructor(drive: FakeDrive) {
+    this.drive = drive;
+  }
 
   async sync() {
     const res = await syncOnce(this.store, this.drive.client(), this.state, (s) => (this.state = s));
@@ -330,6 +333,26 @@ describe('Drive sync', () => {
     a.data.experiments.delete('e2');
     a.data.labs.set('l', lab('l', 'L'));
     expect(await pendingChanges(a.store, a.state)).toBe(3);
+  });
+
+  it('carries user-defined lane fields, comparison colours and library entries to another computer', async () => {
+    const drive = new FakeDrive();
+    const a = new Computer(drive);
+    const lane = { id: 'L1', name: 'Lane 1', rect: { x: 0, y: 0, w: 5, h: 10 }, isReference: false, threshold: 128, bands: [3], meta: {} as Experiment['lanes'][0]['meta'], extra: { Serotype: 'O157' } };
+    a.data.experiments.set('e1', exp('e1', 'Gel', { laneFields: ['Serotype'], lanes: [lane] as Experiment['lanes'] }));
+    a.data.library.set('e1/L1', { id: 'e1/L1', type: 'PT-1', comments: '', createdAt: 5 });
+    const colours = { branch: '#000000', bands: '#000000', values: '#ff0000', support: '#0000ff', cutLine: '#ff0000', clusters: ['#123456'] };
+    a.data.comparisons.set('c1', { id: 'c1', name: 'Cmp', createdAt: 1, laneRefs: ['e1/L1'], similarity: 'Dice', linkage: 'UPGMA', tolerance: 1, output: 'dendrogram', fields: ['lane', 'extra:Serotype'], comments: '', colours } as AnyRecord);
+    await a.sync();
+    const b = new Computer(drive);
+    await b.sync();
+    const e = b.data.experiments.get('e1') as Experiment;
+    expect(e.laneFields).toEqual(['Serotype']);
+    expect(e.lanes[0].extra).toEqual({ Serotype: 'O157' });
+    expect(b.data.comparisons.get('c1')).toMatchObject({ colours, fields: ['lane', 'extra:Serotype'] });
+    expect(b.data.library.get('e1/L1')).toMatchObject({ type: 'PT-1' });
+    // What B stored is what A has: nothing to send back.
+    expect((await b.sync()).uploaded).toBe(0);
   });
 
   it('hashes records independently of key order', async () => {

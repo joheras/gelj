@@ -38,11 +38,16 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET' || !request.url.startsWith(self.registration.scope)) return;
   if (request.mode === 'navigate') {
-    // Single-page app with hash routes: every navigation inside the scope gets the cached index.html.
+    // Single-page app with hash routes: navigations get the cached index.html, except for the other precached
+    // pages (privacy.html, terms.html), which are served as themselves.
     event.respondWith(
       caches
         .open(CACHE)
-        .then((cache) => cache.match(INDEX))
+        .then((cache) =>
+          new URL(request.url).pathname.endsWith('.html') && request.url.split(/[?#]/)[0] !== INDEX
+            ? cache.match(request, { ignoreSearch: true })
+            : cache.match(INDEX),
+        )
         .then((cached) => cached || fetch(request)),
     );
     return;
