@@ -1,0 +1,152 @@
+// Pure helpers for manual band editing in the assistant: snapping to profile peaks, multi-selection of
+// bands and copying bands from one lane to others.
+import { findMaxima } from './peaks';
+
+/** Vertical extent of a lane in the image (band positions are measured from `y`). */
+export interface LaneSpan {
+  y: number;
+  h: number;
+}
+
+/** How a band position is carried from one lane to another. */
+export type CopyMapping = 'relative' | 'absolute';
+
+/**
+ * Local maxima of a lane profile (any intensity), sorted top to bottom: the candidates for snapping. A peak
+ * must rise by `tolerance` and by `minProminence` × the profile's range above its valleys, so that noise
+ * bumps do not attract bands.
+ */
+export function profilePeaks(profile: number[], tolerance = 2, minProminence = 0.05): number[] {
+  if (profile.length === 0) return [];
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const v of profile) {
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  return findMaxima(profile, Math.max(tolerance, minProminence * (hi - lo)), true).sort((a, b) => a - b);
+}
+
+/** The peak closest to `y` if it is within `radius`, otherwise `y` itself. Ties go to the upper peak. */
+export function snapToPeak(y: number, peaks: number[], radius: number): number {
+  let best = y;
+  let bestDist = Infinity;
+  for (const p of peaks) {
+    const d = Math.abs(p - y);
+    if (d <= radius && d < bestDist) {
+      best = p;
+      bestDist = d;
+    }
+  }
+  return best;
+}
+
+/** Rounds a position and keeps it inside a lane of height `h`. */
+export function clampBand(y: number, h: number): number {
+  return Math.max(0, Math.min(Math.max(0, h - 1), Math.round(y)));
+}
+
+/**
+ * Maps band positions of a source lane onto a target lane: `relative` keeps the same fraction of the lane
+ * height (lanes of different length or start), `absolute` keeps the same row of the image.
+ */
+export function mapPositions(bands: number[], from: LaneSpan, to: LaneSpan, mapping: CopyMapping = 'relative'): number[] {
+  return bands.map((b) => {
+    const y =
+      mapping === 'absolute'
+        ? from.y + b - to.y
+        : from.h > 1 && to.h > 1
+          ? (b / (from.h - 1)) * (to.h - 1)
+          : b;
+    return clampBand(y, to.h);
+  });
+}
+
+/**
+ * Adds bands to a lane, ignoring those closer than `minDistance` to a band already there (or to another
+ * added one). Returns the sorted bands and the indices (in them) of the bands that were added.
+ */
+export function mergeBands(existing: number[], added: number[], minDistance = 2): { bands: number[]; added: number[] } {
+  const kept = existing.slice();
+  const fresh: number[] = [];
+  for (const y of added) {
+    if (kept.some((b) => Math.abs(b - y) < minDistance)) continue;
+    kept.push(y);
+    fresh.push(y);
+  }
+  const bands = kept.sort((a, b) => a - b);
+  const indices: number[] = [];
+  for (const y of fresh) indices.push(bands.indexOf(y));
+  return { bands, added: indices.sort((a, b) => a - b) };
+}
+
+export interface CopyOptions {
+  mapping?: CopyMapping;
+  /** Snap each copied band to the nearest peak of the target profile within this distance (px); 0 = off. */
+  snapRadius?: number;
+  /** Replace the bands of the target instead of adding to them. */
+  replace?: boolean;
+  minDistance?: number;
+}
+
+/**
+ * Copies bands (positions in the source lane) to a target lane. `targetPeaks` are the target's profile
+ * peaks, used when snapping. Returns the new bands of the target and the indices of the copied ones.
+ */
+export function copyBands(
+  bands: number[],
+  from: LaneSpan,
+  target: LaneSpan & { bands: number[] },
+  targetPeaks: number[],
+  { mapping = 'relative', snapRadius = 0, replace = false, minDistance = 2 }: CopyOptions = {},
+): { bands: number[]; added: number[] } {
+  const mapped = mapPositions(bands, from, target, mapping).map((y) =>
+    snapRadius > 0 ? snapToPeak(y, targetPeaks, snapRadius) : y,
+  );
+  return mergeBands(replace ? [] : target.bands, mapped, minDistance);
+}
+
+// ---- Multi-selection ---------------------------------------------------------------------------
+
+/** Adds `index` to a selection, or removes it if it is already there. Sorted result. */
+export function toggleIndex(selection: number[], index: number): number[] {
+  return selection.includes(index)
+    ? selection.filter((i) => i !== index)
+    : [...selection, index].sort((a, b) => a - b);
+}
+
+/** Indices of the bands between two positions (in any order, both included). */
+export function bandsInRange(bands: number[], y0: number, y1: number): number[] {
+  const lo = Math.min(y0, y1);
+  const hi = Math.max(y0, y1);
+  const out: number[] = [];
+  bands.forEach((b, i) => {
+    if (b >= lo && b <= hi) out.push(i);
+  });
+  return out;
+}
+
+/** Union of two selections, sorted and without duplicates. */
+export function unionIndices(a: number[], b: number[]): number[] {
+  return [...new Set([...a, ...b])].sort((x, y) => x - y);
+}
+
+/** The bands left after removing the given indices. */
+export function removeIndices(bands: number[], indices: number[]): number[] {
+  const drop = new Set(indices);
+  return bands.filter((_, i) => !drop.has(i));
+}
+
+/** The index of the band closest to `y` within `radius`, or -1. */
+export function nearestBand(bands: number[], y: number, radius: number): number {
+  let best = -1;
+  let bestDist = Infinity;
+  bands.forEach((b, i) => {
+    const d = Math.abs(b - y);
+    if (d <= radius && d < bestDist) {
+      best = i;
+      bestDist = d;
+    }
+  });
+  return best;
+}

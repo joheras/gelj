@@ -36,7 +36,12 @@ export function HelpPage() {
             </li>
             <li>
               <b>Band detection</b> — bands are the local maxima of each lane profile above a threshold (global or per lane); edit them
-              manually if needed.
+              manually if needed. The profile of the selected lane is drawn vertically beside it, at the height of its bands: click on it
+              to add a band at the nearest peak (<span className="kbd">Alt</span> for the exact position), drag a band to move it or drag
+              over an area to select several bands. Edits on the lane and on the profile are the same. Selected bands (or all of them) can
+              be copied to other lanes with the <i>Copy bands to other lanes</i> tools or with <span className="kbd">Ctrl+C</span> /{' '}
+              <span className="kbd">Ctrl+V</span>, keeping their relative position in the lane (or the image row) and optionally snapping
+              them to the peaks of the target lane. This also works for the marker bands.
             </li>
             <li>
               <b>Laboratory</b> — in the last step (or later, from the experiment page) record the laboratory where the gel was run. Manage
@@ -165,7 +170,7 @@ export function HelpPage() {
                 <td>
                   <span className="kbd">Del</span>
                 </td>
-                <td>Delete the selected lane or band</td>
+                <td>Delete the selected lane or bands</td>
               </tr>
               <tr>
                 <td>
@@ -182,6 +187,30 @@ export function HelpPage() {
               <tr>
                 <td>Double-click</td>
                 <td>Add a band at that position (band-picking steps)</td>
+              </tr>
+              <tr>
+                <td>
+                  <span className="kbd">Shift</span>/<span className="kbd">Ctrl</span>+click, <span className="kbd">Shift</span>+drag
+                </td>
+                <td>Select several bands of a lane (on the lane or its profile)</td>
+              </tr>
+              <tr>
+                <td>
+                  <span className="kbd">Ctrl+A</span>
+                </td>
+                <td>Select every band of the selected lane</td>
+              </tr>
+              <tr>
+                <td>
+                  <span className="kbd">Ctrl+C</span> / <span className="kbd">Ctrl+V</span>
+                </td>
+                <td>Copy the selected bands (all if none) / paste them into the selected lane</td>
+              </tr>
+              <tr>
+                <td>
+                  <span className="kbd">Alt</span>
+                </td>
+                <td>On the lane profile: place or move a band exactly, without snapping to a peak</td>
               </tr>
             </tbody>
           </table>

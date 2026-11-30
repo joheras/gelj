@@ -1,6 +1,7 @@
 // Analysis assistant, following GelJ's four-step workflow:
 // 1 pre-processing, 2 lane detection, 3 normalisation (markers), 4 band detection.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { bandsInRange, copyBands, profilePeaks, removeIndices, toggleIndex, unionIndices } from '../core/bandedit';
 import { fitCurve, FIT_MODELS } from '../core/curvefit';
 import { detectBands, detectLanes, laneProfile, makeLanes, suggestThreshold } from '../core/detect';
 import {
@@ -18,10 +19,12 @@ import type { GrayImage, Lab, Lane, Marker, PreprocessStep, Rect } from '../core
 import { EMPTY_META } from '../core/types';
 import { uid } from '../core/uid';
 import { listMarkers, saveExperiment, saveMarker } from '../storage/db';
-import { CurveChart, ProfileChart } from './Charts';
+import { BandCopyPanel, type BandClipboard, type CopySettings } from './BandCopyPanel';
+import { CurveChart } from './Charts';
 import { encodeNormalised, experimentFromWork, type WorkState } from './experimentio';
 import { GelCanvas, type Point, type PointerKind } from './GelCanvas';
 import { LabSelect } from './Labs';
+import { LaneProfileStrip } from './LaneProfileStrip';
 
 const STEPS = [
   { id: 'crop', group: 'Step 1. Image preprocessing', label: '1.1 Crop' },
@@ -63,12 +66,24 @@ type Drag =
   | { kind: 'newLane'; start: Point }
   | { kind: 'moveLane'; id: string; start: Point; orig: Rect }
   | { kind: 'resize'; id: string; edge: 'l' | 'r' | 't' | 'b'; start: Point; orig: Rect }
-  | { kind: 'band'; laneId: string; index: number };
+  | { kind: 'band'; laneId: string; index: number }
+  | { kind: 'range'; laneId: string; start: number; additive: boolean };
 
 interface Selection {
   laneId: string | null;
+  /** Band under focus (the last one clicked). */
   band: number | null;
+  /** Several selected bands of the lane (band steps); when absent, just `band`. */
+  bands?: number[];
 }
+
+/** Indices of the selected bands. */
+function selectedBands(sel: Selection): number[] {
+  return sel.bands ?? (sel.band !== null ? [sel.band] : []);
+}
+
+/** Snapping distance (px in the lane) used when copying bands to a lane of height `h`. */
+const copySnapRadius = (h: number) => Math.max(3, Math.round(h * 0.03));
 
 function sortLanes(lanes: Lane[]): Lane[] {
   return lanes.slice().sort((a, b) => a.rect.x - b.rect.x);
@@ -129,6 +144,10 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
   const [chosenMarker, setChosenMarker] = useState<string | null>(initial.markerId);
   const [markerPick, setMarkerPick] = useState<boolean[]>([]);
   const [newMarker, setNewMarker] = useState({ name: '', mw: [] as string[], fitMethod: 2 });
+  const [showProfile, setShowProfile] = useState(true);
+  const [copySettings, setCopySettings] = useState<CopySettings>({ mapping: 'relative', snap: true, replace: false });
+  const [clipboard, setClipboard] = useState<BandClipboard | null>(null);
+  const [bandRange, setBandRange] = useState<{ laneId: string; y0: number; y1: number } | null>(null);
   const drag = useRef<Drag | null>(null);
   const dragSnapshot = useRef<Lane[] | null>(null);
 
@@ -156,6 +175,7 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
     setPast(past.slice(0, -1));
     setFuture([work.lanes, ...future]);
     setWork((w) => ({ ...w, lanes: prev }));
+    setSel((s) => ({ laneId: s.laneId, band: null }));
   };
 
   const redo = () => {
@@ -164,6 +184,7 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
     setFuture(future.slice(1));
     setPast([...past, work.lanes]);
     setWork((w) => ({ ...w, lanes: next }));
+    setSel((s) => ({ laneId: s.laneId, band: null }));
   };
 
   // ---- Derived data -----------------------------------------------------------------
@@ -410,10 +431,113 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
     if (step === 'lanes' && sel.laneId) {
       commitLanes(lanes.filter((l) => l.id !== sel.laneId));
       setSel({ laneId: null, band: null });
-    } else if (sel.laneId && sel.band !== null && selectedLane && bandEditable(selectedLane)) {
-      commitLanes(lanes.map((l) => (l.id === sel.laneId ? { ...l, bands: l.bands.filter((_, i) => i !== sel.band) } : l)));
+    } else if (sel.laneId && selectedBands(sel).length > 0 && selectedLane && bandEditable(selectedLane)) {
+      const drop = selectedBands(sel);
+      commitLanes(lanes.map((l) => (l.id === sel.laneId ? { ...l, bands: removeIndices(l.bands, drop) } : l)));
       setSel({ laneId: sel.laneId, band: null });
     }
+  };
+
+  // ---- Band selection, moving and copying (band steps) ---------------------------------------------
+  /** Selects bands of a lane; `additive` toggles a single band or adds a range to the selection. */
+  const selectBands = (laneId: string, indices: number[], additive: boolean) => {
+    if (!additive || sel.laneId !== laneId) {
+      setSel({ laneId, band: indices.length ? indices[indices.length - 1] : null, bands: indices });
+      return;
+    }
+    const current = selectedBands(sel);
+    const next = indices.length === 1 ? toggleIndex(current, indices[0]) : unionIndices(current, indices);
+    setSel({ laneId, band: next.length ? next[next.length - 1] : null, bands: next });
+  };
+
+  const startBandDrag = (laneId: string, index: number) => {
+    dragSnapshot.current = lanes;
+    drag.current = { kind: 'band', laneId, index };
+    setSel({ laneId, band: index });
+  };
+
+  const moveBand = (laneId: string, index: number, y: number) => {
+    setWork((w) => ({
+      ...w,
+      lanes: w.lanes.map((l) => {
+        if (l.id !== laneId) return l;
+        const bands = l.bands.slice();
+        bands[index] = Math.max(0, Math.min(l.rect.h - 1, Math.round(y)));
+        return { ...l, bands };
+      }),
+    }));
+  };
+
+  const endBandDrag = () => {
+    const d = drag.current;
+    drag.current = null;
+    if (d?.kind !== 'band') return;
+    // Keep bands sorted and the selection on the moved band.
+    const lane = lanes.find((l) => l.id === d.laneId);
+    if (lane) {
+      const value = lane.bands[d.index];
+      const sorted = lane.bands.slice().sort((a, b) => a - b);
+      setSel({ laneId: d.laneId, band: sorted.indexOf(value) });
+      setWork((w) => ({ ...w, lanes: w.lanes.map((l) => (l.id === d.laneId ? { ...l, bands: sorted } : l)) }));
+    }
+    if (dragSnapshot.current && dragSnapshot.current !== lanes) pushHistory(dragSnapshot.current);
+    dragSnapshot.current = null;
+  };
+
+  /** Lanes whose bands can receive a copy from `source` (same group: markers or samples). */
+  const copyTargets = (source: Lane | null) =>
+    source ? sortLanes(lanes.filter((l) => l.id !== source.id && bandEditable(l) && l.isReference === source.isReference)) : [];
+
+  /**
+   * Copies band positions (of a lane spanning `from`) to the target lanes, as one undoable change;
+   * `selectPasted` selects the copied bands in the (single) target lane.
+   */
+  const pasteBands = (positions: number[], from: { y: number; h: number }, targetIds: string[], selectPasted = false) => {
+    if (positions.length === 0 || targetIds.length === 0) return;
+    const ids = new Set(targetIds);
+    let added: number[] = [];
+    commitLanes(
+      lanes.map((l) => {
+        if (!ids.has(l.id)) return l;
+        const res = copyBands(positions, from, { y: l.rect.y, h: l.rect.h, bands: l.bands }, profilePeaks(profileOf(l), peakTolerance), {
+          mapping: copySettings.mapping,
+          snapRadius: copySettings.snap ? copySnapRadius(l.rect.h) : 0,
+          replace: copySettings.replace,
+        });
+        added = res.added;
+        return { ...l, bands: res.bands };
+      }),
+    );
+    // Pasted bands are selected, so that they can be checked or deleted at once.
+    if (selectPasted && targetIds.length === 1) setSel({ laneId: targetIds[0], band: added[added.length - 1] ?? null, bands: added });
+  };
+
+  const copyFromSelected = (targetIds: string[], all: boolean) => {
+    if (!selectedLane) return;
+    const idx = all ? selectedLane.bands.map((_, i) => i) : selectedBands(sel);
+    pasteBands(
+      idx.map((i) => selectedLane.bands[i]),
+      { y: selectedLane.rect.y, h: selectedLane.rect.h },
+      targetIds,
+    );
+  };
+
+  const copyToClipboard = () => {
+    if (!selectedLane || selectedLane.bands.length === 0) return;
+    const idx = selectedBands(sel);
+    const bands = idx.length ? idx.map((i) => selectedLane.bands[i]) : selectedLane.bands.slice();
+    setClipboard({
+      laneName: selectedLane.name,
+      isReference: selectedLane.isReference,
+      span: { y: selectedLane.rect.y, h: selectedLane.rect.h },
+      bands,
+    });
+  };
+
+  const canPaste = !!clipboard && !!selectedLane && bandEditable(selectedLane);
+  const pasteClipboard = () => {
+    if (!clipboard || !selectedLane || !bandEditable(selectedLane)) return;
+    pasteBands(clipboard.bands, clipboard.span, [selectedLane.id], true);
   };
 
   const toggleReference = (id: string | null) => {
@@ -437,6 +561,7 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
   };
 
   // ---- Keyboard shortcuts ---------------------------------------------------------------------
+  const pickingStep = step === 'markerBands' || step === 'bandPicking';
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isTyping(e)) return;
@@ -448,7 +573,16 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
       } else if (((e.ctrlKey || e.metaKey) && k === 'y') || (k === 'r' && !e.ctrlKey && !e.metaKey)) {
         e.preventDefault();
         redo();
-      } else if (k === 'a' && (step === 'lanes' || step === 'markerBands' || step === 'bandPicking')) {
+      } else if ((e.ctrlKey || e.metaKey) && k === 'c' && pickingStep) {
+        if (window.getSelection()?.toString()) return; // let the browser copy selected text
+        copyToClipboard();
+      } else if ((e.ctrlKey || e.metaKey) && k === 'v' && pickingStep) {
+        e.preventDefault();
+        pasteClipboard();
+      } else if ((e.ctrlKey || e.metaKey) && k === 'a' && pickingStep) {
+        e.preventDefault();
+        if (selectedLane) setSel({ laneId: selectedLane.id, band: null, bands: selectedLane.bands.map((_, i) => i) });
+      } else if (k === 'a' && !e.ctrlKey && !e.metaKey && (step === 'lanes' || pickingStep)) {
         setAddMode((m) => !m);
       } else if (k === 'delete' || k === 'backspace') {
         e.preventDefault();
@@ -468,7 +602,7 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
   const hitLane = (p: Point) =>
     lanes.find((l) => p.x >= l.rect.x && p.x <= l.rect.x + l.rect.w && p.y >= l.rect.y && p.y <= l.rect.y + l.rect.h);
 
-  const onPointer = (kind: PointerKind, p: Point, _e: unknown, scale: number) => {
+  const onPointer = (kind: PointerKind, p: Point, ev: React.PointerEvent | React.MouseEvent, scale: number) => {
     const tol = 6 / scale;
     if (step === 'crop') {
       if (kind === 'down') {
@@ -562,6 +696,7 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
     }
 
     // Band steps.
+    const additive = ev.shiftKey || ev.ctrlKey || ev.metaKey;
     if (kind === 'down') {
       const lane = hitLane(p);
       if (!lane) {
@@ -571,10 +706,14 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
       const rel = p.y - lane.rect.y;
       const editable = bandEditable(lane);
       const idx = lane.bands.findIndex((b) => Math.abs(b - rel) < Math.max(3, tol));
-      if (editable && idx >= 0) {
-        dragSnapshot.current = lanes;
-        drag.current = { kind: 'band', laneId: lane.id, index: idx };
-        setSel({ laneId: lane.id, band: idx });
+      if (idx >= 0 && additive) {
+        selectBands(lane.id, [idx], true);
+      } else if (editable && idx >= 0) {
+        startBandDrag(lane.id, idx);
+      } else if (additive) {
+        // Shift/Ctrl-drag on a lane selects the bands in a range.
+        drag.current = { kind: 'range', laneId: lane.id, start: rel, additive: true };
+        setBandRange({ laneId: lane.id, y0: rel, y1: rel });
       } else if (editable && addMode) {
         addBand(lane, rel);
       } else {
@@ -587,28 +726,20 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
       }
     } else if (kind === 'move' && drag.current?.kind === 'band') {
       const d = drag.current;
-      setWork((w) => ({
-        ...w,
-        lanes: w.lanes.map((l) => {
-          if (l.id !== d.laneId) return l;
-          const bands = l.bands.slice();
-          bands[d.index] = Math.max(0, Math.min(l.rect.h - 1, Math.round(p.y - l.rect.y)));
-          return { ...l, bands };
-        }),
-      }));
+      const lane = lanes.find((l) => l.id === d.laneId);
+      if (lane) moveBand(d.laneId, d.index, p.y - lane.rect.y);
+    } else if (kind === 'move' && drag.current?.kind === 'range') {
+      const d = drag.current;
+      const lane = lanes.find((l) => l.id === d.laneId);
+      if (lane) setBandRange({ laneId: d.laneId, y0: d.start, y1: p.y - lane.rect.y });
     } else if (kind === 'up' && drag.current?.kind === 'band') {
+      endBandDrag();
+    } else if (kind === 'up' && drag.current?.kind === 'range') {
       const d = drag.current;
       drag.current = null;
-      // Keep bands sorted and the selection on the moved band.
+      setBandRange(null);
       const lane = lanes.find((l) => l.id === d.laneId);
-      if (lane) {
-        const value = lane.bands[d.index];
-        const sorted = lane.bands.slice().sort((a, b) => a - b);
-        setSel({ laneId: d.laneId, band: sorted.indexOf(value) });
-        setWork((w) => ({ ...w, lanes: w.lanes.map((l) => (l.id === d.laneId ? { ...l, bands: sorted } : l)) }));
-      }
-      if (dragSnapshot.current && dragSnapshot.current !== lanes) pushHistory(dragSnapshot.current);
-      dragSnapshot.current = null;
+      if (lane) selectBands(lane.id, bandsInRange(lane.bands, d.start, p.y - lane.rect.y), d.additive);
     }
   };
 
@@ -660,14 +791,21 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
       if (bandSteps) {
         const markerStep = step === 'markerThreshold' || step === 'markerBands' || step === 'markerModel';
         const dim = markerStep ? !l.isReference : l.isReference;
+        const chosenBands = selected ? new Set(selectedBands(sel)) : null;
         l.bands.forEach((b, bi) => {
-          const isSel = selected && sel.band === bi;
+          const isSel = !!chosenBands?.has(bi);
           ctx.fillStyle = isSel ? SELECT_COLOUR : l.isReference ? REF_COLOUR : work.bandColour;
           ctx.globalAlpha = dim ? 0.35 : 1;
           const h = Math.max(2, (isSel ? 3 : 2) * px);
           ctx.fillRect(r.x + 1 * px, r.y + b - h / 2, r.w - 2 * px, h);
         });
         ctx.globalAlpha = 1;
+        if (bandRange?.laneId === l.id) {
+          ctx.fillStyle = SELECT_COLOUR;
+          ctx.globalAlpha = 0.25;
+          ctx.fillRect(r.x, r.y + Math.min(bandRange.y0, bandRange.y1), r.w, Math.abs(bandRange.y1 - bandRange.y0));
+          ctx.globalAlpha = 1;
+        }
       }
     });
   };
@@ -713,22 +851,87 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
     </label>
   );
 
-  const profilePanel = (lane: Lane | null, showThreshold: boolean) =>
-    lane ? (
-      <div className="stack">
+  // The lane whose profile is shown beside it on the gel (the selected lane, or the first of the group).
+  const profileLane: Lane | null =
+    step === 'markerThreshold' || step === 'markerBands'
+      ? selectedLane?.isReference
+        ? selectedLane
+        : (refs[0] ?? null)
+      : step === 'bandThreshold' || step === 'laneThreshold'
+        ? selectedLane && !selectedLane.isReference
+          ? selectedLane
+          : (samples[0] ?? null)
+        : step === 'bandPicking'
+          ? selectedLane
+          : null;
+
+  const profilePanel = (
+    <div className="stack">
+      {profileLane ? (
         <div className="small muted">
-          Profile of <b>{lane.name}</b> {lane.isReference && <span className="badge ref">reference</span>} — {lane.bands.length} bands
+          Profile of <b>{profileLane.name}</b> {profileLane.isReference && <span className="badge ref">reference</span>} —{' '}
+          {profileLane.bands.length} bands
         </div>
-        <ProfileChart
-          profile={profileOf(lane)}
-          threshold={showThreshold ? lane.threshold : undefined}
-          bands={lane.bands}
-          colour={lane.isReference ? REF_COLOUR : work.bandColour}
-        />
-      </div>
-    ) : (
-      <p className="small muted">Click a lane to see its intensity profile.</p>
+      ) : (
+        <p className="small muted">Click a lane to see its intensity profile beside it.</p>
+      )}
+      <label className="check small">
+        <input type="checkbox" checked={showProfile} onChange={(e) => setShowProfile(e.target.checked)} />
+        Show the lane profile beside the lane
+      </label>
+      {pickingStep && showProfile && (
+        <p className="small muted" style={{ margin: 0 }}>
+          On the profile: click to add a band at the nearest peak (hold <span className="kbd">Alt</span> for the exact position), drag a
+          band to move it, drag on an empty area to select the bands in a range.
+        </p>
+      )}
+    </div>
+  );
+
+  const profileOverlay = (scale: number) => {
+    const lane = showProfile ? profileLane : null;
+    if (!lane) return null;
+    const profile = profileOf(lane);
+    const editable = bandEditable(lane);
+    return (
+      <LaneProfileStrip
+        name={lane.name}
+        rect={lane.rect}
+        bands={lane.bands}
+        profile={profile}
+        peaks={profilePeaks(profile, peakTolerance)}
+        scale={scale}
+        imageWidth={image.width}
+        threshold={lane.threshold}
+        colour={lane.isReference ? REF_COLOUR : work.bandColour}
+        selected={sel.laneId === lane.id ? selectedBands(sel) : []}
+        editable={editable}
+        onSelect={(indices, additive) => selectBands(lane.id, indices, additive)}
+        onAdd={(y) => {
+          if (!lane.bands.includes(y)) addBand(lane, y);
+          else setSel({ laneId: lane.id, band: lane.bands.indexOf(y) });
+        }}
+        onMoveStart={(index) => startBandDrag(lane.id, index)}
+        onMove={(index, y) => moveBand(lane.id, index, y)}
+        onMoveEnd={endBandDrag}
+      />
     );
+  };
+
+  const copyPanel = (
+    <BandCopyPanel
+      source={selectedLane && bandEditable(selectedLane) ? selectedLane : null}
+      selectedCount={selectedLane && bandEditable(selectedLane) ? selectedBands(sel).length : 0}
+      targets={copyTargets(selectedLane)}
+      settings={copySettings}
+      onSettings={setCopySettings}
+      onCopy={copyFromSelected}
+      clipboard={clipboard}
+      onClipboardCopy={copyToClipboard}
+      onPaste={pasteClipboard}
+      canPaste={canPaste}
+    />
+  );
 
   const thresholdSliders = (ls: Lane[]) => (
     <div className="stack">
@@ -993,7 +1196,7 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
             found; you can fine-tune them in the next step.
           </p>
           {thresholdSliders(refs)}
-          {profilePanel(selectedLane?.isReference ? selectedLane : refs[0] ?? null, true)}
+          {profilePanel}
           <details>
             <summary className="small muted">Advanced</summary>
             <div className="slider-row" style={{ marginTop: 8 }}>
@@ -1015,14 +1218,15 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
         <>
           <p className="instructions">
             Pick the bands of the markers manually. Click a band to select it and drag it to move it; double-click (or press{' '}
-            <span className="kbd">a</span> and click) to add one. All the markers must have the same number of bands.
+            <span className="kbd">a</span> and click) to add one. Shift/Ctrl-click or Shift-drag selects several bands, which can be copied to other lanes. All the markers must have the same number of bands.
           </p>
           {editTools('band')}
           <div className={`alert ${same && counts[0] >= 2 ? '' : 'warn'} small`}>
             {refs.map((r) => `${r.name}: ${r.bands.length}`).join(' · ')}
             {!same && ' — the counts differ'}
           </div>
-          {profilePanel(selectedLane?.isReference ? selectedLane : refs[0] ?? null, false)}
+          {profilePanel}
+          {copyPanel}
         </>
       );
       break;
@@ -1146,7 +1350,7 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
             <span className="value small">{avg}</span>
           </div>
           {bandColourPicker}
-          {profilePanel(selectedLane && !selectedLane.isReference ? selectedLane : samples[0] ?? null, true)}
+          {profilePanel}
           <details>
             <summary className="small muted">Advanced</summary>
             <div className="slider-row" style={{ marginTop: 8 }}>
@@ -1167,7 +1371,7 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
         <>
           <p className="instructions">Fine-tune the threshold of each lane.</p>
           {thresholdSliders(samples)}
-          {profilePanel(selectedLane && !selectedLane.isReference ? selectedLane : samples[0] ?? null, true)}
+          {profilePanel}
         </>
       );
       break;
@@ -1176,11 +1380,12 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
         <>
           <p className="instructions">
             Pick the bands of the non-marker lanes manually. Click a band to select it and drag it to move it; double-click (or press{' '}
-            <span className="kbd">a</span> and click) to add one.
+            <span className="kbd">a</span> and click) to add one. Shift/Ctrl-click or Shift-drag selects several bands, which can be copied to other lanes.
           </p>
           {editTools('band')}
           {bandColourPicker}
-          {profilePanel(selectedLane, false)}
+          {profilePanel}
+          {copyPanel}
         </>
       );
       break;
@@ -1230,7 +1435,7 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
             {Math.round(zoom * 100)}%
           </span>
         </div>
-        <GelCanvas image={displayImage} draw={draw} onPointer={onPointer} cursor={cursor} zoom={zoom} />
+        <GelCanvas image={displayImage} draw={draw} onPointer={onPointer} cursor={cursor} zoom={zoom} overlay={profileOverlay} />
         {step === 'details' && (
           <div className="stage-bottom">
             <LaneMetaEditor lanes={sortLanes(lanes)} onChange={(next) => setWork((w) => ({ ...w, lanes: next }))} />

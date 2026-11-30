@@ -16,6 +16,14 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
      positions are interpolated across the gel and every lane is warped onto the marker reference with a
      cubic spline.
   4. Band detection (global and per-lane threshold) and manual band picking.
+  - In the band steps the **profile of the selected lane is drawn vertically beside it** on the gel, at the
+    height of its bands, with the threshold and the bands. In the picking steps (3.2 and 4.3) it is an
+    editor linked to the lane: click to add a band at the nearest peak (Alt for the exact position), drag
+    bands to move them, drag over an area to select bands; changes on either side show on both and share
+    undo/redo.
+  - **Copy bands between lanes**: select several bands (Shift/Ctrl-click, Shift-drag, Ctrl+A) and copy
+    them, or all the bands of the lane, to other lanes of the same group (side panel, or Ctrl+C / Ctrl+V),
+    at the same relative position (or image row), optionally snapped to the target lane's peaks.
 - Drafts can be saved and resumed; completed experiments can be re-edited.
 - **Comparison** of lanes from any experiments: Dice, Jaccard, band difference, Jeffrey's X and Ochiai
   (with a tolerance) or Pearson, cosine, Euclidean and Manhattan on densitometric curves; UPGMA, UPGMC,
