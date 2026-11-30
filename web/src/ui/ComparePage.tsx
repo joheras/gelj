@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { bandMatrixCsv, bandMatrixNexus, matchBands, type BandMatching } from '../core/bandmatch';
 import { Bootstrap, bootstrapData } from '../core/bootstrap';
 import { cluster, copheneticCorrelation, leafOrder, LINKAGES, toNewick, type ClusterNode } from '../core/cluster';
@@ -8,7 +8,10 @@ import type { Comparison, Experiment, Lab, Lane, Linkage, Marker, NormalisedLane
 import { uid } from '../core/uid';
 import { deleteComparison, listComparisons, saveComparison } from '../storage/db';
 import { cutTree, similarityToHeight } from '../core/treecut';
-import { CLUSTER_COLOURS } from './clusterColours';
+import { isoDate } from '../core/expsearch';
+import { clusterColour, contrastText, DEFAULT_COLOURS, sameColours, type DendroColours } from '../core/palette';
+import { ColourEditor } from './ColourEditor';
+import { ExperimentPicker, type PickerExperiment } from './ExperimentPicker';
 import { Dendrogram, type DendroCut, type DendroLeaf } from './Dendrogram';
 import { svgToPngBlob, svgToString } from './svgexport';
 import { ComparisonReport } from './ComparisonReport';
@@ -112,7 +115,6 @@ export function ComparePage({
   }, [complete, labs]);
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [filter, setFilter] = useState('');
   const [showRefs, setShowRefs] = useState(false);
   const [similarity, setSimilarity] = useState<SimilarityMethod>('Dice');
   const [linkage, setLinkage] = useState<Linkage>('UPGMA');
@@ -135,24 +137,44 @@ export function ComparePage({
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<Comparison[]>([]);
+  const [colours, setColours] = useState<DendroColours>(DEFAULT_COLOURS);
+  /** Saved comparison last opened or saved (saving again under its name updates it). */
+  const [opened, setOpened] = useState<Comparison | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
     listComparisons().then(setSaved);
   }, []);
 
-  const visible = entries.filter((e) => {
-    if (!showRefs && e.lane.isReference) return false;
-    if (!filter.trim()) return true;
-    const hay = [e.exp.name, e.lane.name, e.lab?.name, e.lab?.city, e.lab?.country, ...Object.values(e.lane.meta)].join(' ').toLowerCase();
-    return filter
-      .toLowerCase()
-      .split(/\s+/)
-      .every((t) => hay.includes(t));
-  });
-
-  const byExp = new Map<string, Entry[]>();
-  for (const e of visible) byExp.set(e.exp.id, [...(byExp.get(e.exp.id) ?? []), e]);
+  const pickerExperiments = useMemo<PickerExperiment[]>(() => {
+    const byExp = new Map<string, Entry[]>();
+    for (const e of entries) byExp.set(e.exp.id, [...(byExp.get(e.exp.id) ?? []), e]);
+    const texts = (v: (string | undefined | null)[]) => v.filter((x): x is string => typeof x === 'string' && x !== '');
+    return [...byExp.values()].map((list) => {
+      const { exp, lab } = list[0];
+      return {
+        id: exp.id,
+        name: exp.name,
+        date: exp.updatedAt,
+        text: texts([lab?.name, lab?.city, lab?.country, exp.comments, isoDate(exp.createdAt), exp.bandTable && 'table']),
+        subtitle: lab?.name,
+        badge: exp.bandTable && (
+          <span className="badge" title="Imported band table: band-based coefficients only">
+            table
+          </span>
+        ),
+        lanes: list.map((e) => ({
+          key: e.key,
+          name: e.lane.name,
+          text: texts([e.lane.name, ...Object.values(e.lane.meta)]),
+          detail: [e.lane.meta.strain, e.lane.meta.genus, e.lane.meta.species].filter(Boolean).join(' · '),
+          badges: e.lane.isReference && <span className="badge ref">ref</span>,
+          bands: e.norm.mw.length,
+          hidden: !showRefs && e.lane.isReference,
+        })),
+      };
+    });
+  }, [entries, showRefs]);
 
   const toggle = (keys: string[], on: boolean) =>
     setSelected((s) => {
@@ -251,16 +273,22 @@ export function ComparePage({
     setOutput(c.output);
     setFields(c.fields);
     setSelected(new Set(c.laneRefs));
+    setColours(c.colours ?? DEFAULT_COLOURS);
+    setOpened(c);
     run(c);
   };
 
   const save = async () => {
-    const name = window.prompt('Name of the comparison', result?.title ?? 'Comparison');
+    const name = window.prompt(
+      opened ? `Name of the comparison (keep "${opened.name}" to update it)` : 'Name of the comparison',
+      opened?.name ?? result?.title ?? 'Comparison',
+    );
     if (!name) return;
+    const update = opened && saved.some((x) => x.id === opened.id) && name === opened.name;
     const c: Comparison = {
-      id: uid(),
+      id: update ? opened.id : uid(),
       name,
-      createdAt: Date.now(),
+      createdAt: update ? opened.createdAt : Date.now(),
       laneRefs: result ? result.entries.map((e) => e.key) : [...selected],
       similarity,
       linkage,
@@ -270,8 +298,10 @@ export function ComparePage({
       fields,
       comments: '',
       cutoff: cutOn ? cutoff : null,
+      ...(sameColours(colours, DEFAULT_COLOURS) ? {} : { colours }),
     };
     await saveComparison(c);
+    setOpened(c);
     setSaved(await listComparisons());
   };
 
@@ -354,6 +384,7 @@ export function ComparePage({
         support={support}
         replicates={bootReplicates}
         markers={markers}
+        colours={colours}
         extraSettings={
           result.optimisation > 0
             ? [['Optimisation', `Lanes may shift by up to ±${Number(result.optimisation.toPrecision(4))} before their bands are matched`]]
@@ -401,71 +432,18 @@ export function ComparePage({
         <div className="stack">
           <div className="card stack">
             <h3>1. Lanes</h3>
-            <div className="row">
-              <input type="search" placeholder="Filter by name, strain, species, laboratory…" value={filter} onChange={(e) => setFilter(e.target.value)} style={{ flex: 1 }} />
-            </div>
-            <div className="row small">
-              <button onClick={() => toggle(visible.map((e) => e.key), true)}>Select visible</button>
-              <button onClick={() => setSelected(new Set())}>Clear</button>
-              <label className="check">
-                <input type="checkbox" checked={showRefs} onChange={(e) => setShowRefs(e.target.checked)} />
-                Show marker lanes
-              </label>
-              <span className="spacer" />
-              <span className="muted">{selected.size} selected</span>
-            </div>
-            <div className="lane-picker">
-              <table className="grid small">
-                <tbody>
-                  {[...byExp.entries()].map(([id, list]) => {
-                    const allOn = list.every((e) => selected.has(e.key));
-                    return (
-                      <Fragment key={id}>
-                        <tr className="exp-row">
-                          <td style={{ width: 28 }}>
-                            <input
-                              type="checkbox"
-                              checked={allOn}
-                              aria-label={`Select every lane of ${list[0].exp.name}`}
-                              onChange={(e) => toggle(list.map((x) => x.key), e.target.checked)}
-                            />
-                          </td>
-                          <td colSpan={3}>
-                            {list[0].exp.name}
-                            {list[0].lab && <span className="muted" style={{ fontWeight: 400 }}> · {list[0].lab.name}</span>}
-                            {list[0].exp.bandTable && (
-                              <span className="badge" style={{ marginLeft: 6 }} title="Imported band table: band-based coefficients only">
-                                table
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                        {list.map((e) => (
-                          <tr key={e.key}>
-                            <td>
-                              <input
-                                type="checkbox"
-                                checked={selected.has(e.key)}
-                                aria-label={`Select ${e.lane.name}`}
-                                onChange={(ev) => toggle([e.key], ev.target.checked)}
-                              />
-                            </td>
-                            <td>
-                              {e.lane.name} {e.lane.isReference && <span className="badge ref">ref</span>}
-                            </td>
-                            <td className="muted">{[e.lane.meta.strain, e.lane.meta.genus, e.lane.meta.species].filter(Boolean).join(' · ')}</td>
-                            <td className="muted" style={{ textAlign: 'right' }}>
-                              {e.norm.mw.length}b
-                            </td>
-                          </tr>
-                        ))}
-                      </Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-              {visible.length === 0 && <div className="empty small">No lanes match the filter.</div>}
-            </div>
+            <ExperimentPicker
+              experiments={pickerExperiments}
+              selected={selected}
+              onToggle={toggle}
+              onClear={() => setSelected(new Set())}
+              options={
+                <label className="check">
+                  <input type="checkbox" checked={showRefs} onChange={(e) => setShowRefs(e.target.checked)} />
+                  Show marker lanes
+                </label>
+              }
+            />
           </div>
           <div className="card stack">
             <h3>2. Settings</h3>
@@ -702,6 +680,9 @@ export function ComparePage({
                   </button>
                 )}
               </div>
+              {tab === 'dendrogram' && (
+                <ColourEditor colours={colours} onChange={setColours} clusters={cut ? cut.sizes.flatMap((k, i) => (k >= 2 ? [i + 1] : [])) : []} />
+              )}
               <div className="result-tabs">
                 <button className={tab === 'dendrogram' ? 'active' : ''} onClick={() => setTab('dendrogram')}>
                   Dendrogram
@@ -746,12 +727,13 @@ export function ComparePage({
                     showValues={showValues}
                     cut={cut}
                     support={support}
+                    colours={colours}
                   />
                 </div>
               ) : tab === 'matrix' ? (
                 <Matrix result={result} />
               ) : (
-                <BandTable result={result} cut={cut} />
+                <BandTable result={result} cut={cut} colours={colours} />
               )}
             </>
           )}
@@ -804,7 +786,7 @@ function Matrix({ result }: { result: Result }) {
 }
 
 /** Band-matching table: one row per lane (dendrogram order), one column per band class. */
-function BandTable({ result, cut }: { result: Result; cut: DendroCut | null }) {
+function BandTable({ result, cut, colours }: { result: Result; cut: DendroCut | null; colours: DendroColours }) {
   const order = leafOrder(result.tree);
   const { classes, matrix } = result.matching;
   const counts = classes.map((_, k) => matrix.reduce((s, row) => s + row[k], 0));
@@ -832,7 +814,7 @@ function BandTable({ result, cut }: { result: Result; cut: DendroCut | null }) {
           <tbody>
             {order.map((i) => {
               const g = cut?.groups[i] ?? 0;
-              const colour = cut && cut.sizes[g - 1] >= 2 ? CLUSTER_COLOURS[(g - 1) % CLUSTER_COLOURS.length] : undefined;
+              const colour = cut && cut.sizes[g - 1] >= 2 ? clusterColour(colours, g) : undefined;
               return (
                 <tr key={i}>
                   <th className="small" style={{ textAlign: 'right', paddingRight: 6, fontWeight: 500, whiteSpace: 'nowrap' }}>
@@ -844,7 +826,7 @@ function BandTable({ result, cut }: { result: Result; cut: DendroCut | null }) {
                     </td>
                   )}
                   {matrix[i].map((v, k) => (
-                    <td key={k} className="cell" style={{ background: v ? (colour ?? '#1c2430') : '#f2f4f7', color: '#fff', minWidth: 14 }} title={`${result.names[i]} · ${Number(classes[k].toPrecision(4))}: ${v ? 'present' : 'absent'}`}>
+                    <td key={k} className="cell" style={{ background: v ? (colour ?? colours.bands) : '#f2f4f7', color: contrastText(colour ?? colours.bands), minWidth: 14 }} title={`${result.names[i]} · ${Number(classes[k].toPrecision(4))}: ${v ? 'present' : 'absent'}`}>
                       {v ? '1' : ''}
                     </td>
                   ))}

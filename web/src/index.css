@@ -683,6 +683,149 @@ table.grid td input[type='text'] {
   font-weight: 600;
 }
 
+/* Experiment selector (Compare and Library pages). */
+.picker-search {
+  position: relative;
+}
+
+.picker-search input {
+  width: 100%;
+}
+
+.picker-list {
+  position: absolute;
+  z-index: 20;
+  left: 0;
+  right: 0;
+  top: calc(100% + 2px);
+  max-height: 50vh;
+  overflow: auto;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+}
+
+.picker-list [role='option'] {
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.picker-list [role='option'].active {
+  background: var(--accent-soft);
+}
+
+.picker-note {
+  padding: 6px 10px;
+}
+
+.picker-lanes {
+  max-height: 45vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.picker-lanes:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+.picker-lanes-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 8px;
+  background: var(--surface-2);
+}
+
+.picker-lanes-head.stack {
+  gap: 4px;
+}
+
+.picker-lanes tr.match td {
+  background: var(--accent-soft);
+}
+
+.picker-selection {
+  max-height: 40vh;
+  overflow: auto;
+  gap: 6px;
+}
+
+.sel-group {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+  align-items: center;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 2px 0 8px;
+  font-size: 12px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.chip button {
+  border: none;
+  background: none;
+  padding: 0 5px;
+  min-height: 0;
+  line-height: 18px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.chip button:hover {
+  color: var(--danger);
+}
+
+/* Dendrogram colour editor. */
+.colour-editor {
+  margin-bottom: 8px;
+}
+
+.colour-editor > summary {
+  cursor: pointer;
+}
+
+.colour-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 6px;
+}
+
+.colour-grid label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.colour-grid input[type='color'] {
+  width: 28px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+}
+
 .result-tabs {
   display: flex;
   gap: 4px;

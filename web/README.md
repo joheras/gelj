@@ -25,13 +25,17 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
     them, or all the bands of the lane, to other lanes of the same group (side panel, or Ctrl+C / Ctrl+V),
     at the same relative position (or image row), optionally snapped to the target lane's peaks.
 - Drafts can be saved and resumed; completed experiments can be re-edited.
-- **Comparison** of lanes from any experiments: Dice, Jaccard, band difference, Jeffrey's X and Ochiai
+- **Comparison** of lanes from any experiments, chosen with a searchable experiment selector (name, laboratory, date or lane
+  metadata; keyboard accessible, suited to hundreds of experiments) and a compact per-experiment summary of the selection: Dice, Jaccard, band difference, Jeffrey's X and Ochiai
   (with a tolerance) or Pearson, cosine, Euclidean and Manhattan on densitometric curves; UPGMA, UPGMC,
   single, complete, mean and Ward linkage. Output: dendrogram (+ normalised lane images + band diagram +
   metadata), similarity matrix, cophenetic correlation. Exports: SVG, PNG, Newick, CSV.
   - **Cut-off**: cut the dendrogram at a similarity (or distance) level to define clusters (e.g. PFGE
     pulsotypes); clusters are coloured, listed in a *Cluster* column, exported as CSV and saved with the
     comparison.
+  - **Editable colours**: palette presets (default, colour-blind safe Okabe–Ito, greyscale for print), base colours (branches,
+    band ticks, node and bootstrap values, cut-off line) and one colour per cluster, saved with the comparison and used in the
+    SVG/PNG exports and the report.
   - **Bootstrap** support of the branches (band classes or profile points resampled with replacement),
     shown on the dendrogram and written in the Newick export.
   - **Band matching**: band classes built with the comparison tolerance and the binary presence/absence

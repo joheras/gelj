@@ -83,4 +83,16 @@ describe('backup import', () => {
     expect(b.experiments[0].preprocessing).toEqual([{ op: 'gamma', params: { gamma: 0.8 } }, { op: 'invert', params: {} }]);
     expect(b.experiments[1].preprocessing).toBeUndefined();
   });
+
+  it('keeps the dendrogram colours of comparisons and leaves them out in older backups', () => {
+    const c = { id: 'c', laneRefs: ['e/1', 'e/2'], similarity: 'Dice', linkage: 'UPGMA' };
+    const b = parseBackup({
+      format: 'gelj-web',
+      comparisons: [c, { ...c, id: 'd', colours: { branch: '#112233', clusters: ['#abc', 'bad'] } }, { ...c, id: 'x', colours: 'red' }],
+    });
+    expect(b.comparisons[0].colours).toBeUndefined();
+    expect(b.comparisons[1].colours?.branch).toBe('#112233');
+    expect(b.comparisons[1].colours?.clusters).toEqual(['#aabbcc']);
+    expect(b.comparisons[2].colours).toBeUndefined();
+  });
 });

@@ -1,5 +1,7 @@
 // Shared data model for GelJ Web.
 
+import type { DendroColours } from './palette';
+
 /** 8-bit greyscale image (values 0..255), row-major. */
 export interface GrayImage {
   width: number;
@@ -168,4 +170,6 @@ export interface Comparison {
   comments: string;
   /** Dendrogram cut-off defining clusters (% similarity, or distance for distance measures); absent or null = none. */
   cutoff?: number | null;
+  /** Dendrogram colours (base and cluster colours); absent = default palette. */
+  colours?: DendroColours;
 }
