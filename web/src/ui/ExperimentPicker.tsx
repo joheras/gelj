@@ -1,4 +1,4 @@
-import { useDeferredValue, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { groupSelection, isoDate, searchExperiments, searchTerms, type SearchExperiment, type SearchLane } from '../core/expsearch';
 
 export interface PickerLane extends SearchLane {
@@ -61,7 +61,13 @@ export function ExperimentPicker({ experiments, selected, onToggle, onClear, opt
   const groups = useMemo(() => groupSelection(experiments, selected), [experiments, selected]);
   const laneByKey = useMemo(() => new Map(experiments.flatMap((e) => e.lanes.map((l) => [l.key, l] as const))), [experiments]);
   const cur = offered.find((e) => e.id === current) ?? null;
-  const matching = cur && searching ? (hitLanes.get(cur.id) ?? new Set<string>()) : null;
+  // Lanes matching the search, when only some lanes of the experiment do.
+  const curHits = cur && searching ? hitLanes.get(cur.id) : undefined;
+  const matching = cur && curHits && curHits.size < cur.lanes.length ? curHits : null;
+
+  useEffect(() => {
+    if (open) document.getElementById(`${id}-opt-${active}`)?.scrollIntoView({ block: 'nearest' });
+  }, [open, active, id]);
   const total = groups.reduce((s, g) => s + g.lanes.length, 0);
   const allMatching = searching ? hits.flatMap((h) => h.lanes) : [];
 
@@ -148,7 +154,8 @@ export function ExperimentPicker({ experiments, selected, onToggle, onClear, opt
                     {sel > 0 && <span className="badge ok">{sel} selected</span>}
                   </div>
                   <div className="small muted">
-                    {describe(e)} · {e.lanes.length} lane{e.lanes.length === 1 ? '' : 's'}
+                    {describe(e)} · {e.lanes.length} lane
+                    {e.lanes.length === 1 ? '' : 's'}
                     {searching && h.lanes.length < e.lanes.length && ` · ${h.lanes.length} matching`}
                   </div>
                 </li>
@@ -170,7 +177,9 @@ export function ExperimentPicker({ experiments, selected, onToggle, onClear, opt
             disabled={allMatching.length === 0}
             title="Select the lanes matching the search in every experiment found"
           >
-            Select {allMatching.length} matching lane{allMatching.length === 1 ? '' : 's'} ({hits.length} experiment{hits.length === 1 ? '' : 's'})
+            Select {allMatching.length} matching lane
+            {allMatching.length === 1 ? '' : 's'} ({hits.length} experiment
+            {hits.length === 1 ? '' : 's'})
           </button>
         )}
         {options}
@@ -182,21 +191,47 @@ export function ExperimentPicker({ experiments, selected, onToggle, onClear, opt
 
       {cur && (
         <div className="picker-lanes" ref={panelRef} tabIndex={-1} aria-label={`Lanes of ${cur.name}`} role="group">
-          <div className="picker-lanes-head row small">
-            <strong>{cur.name}</strong>
-            {cur.badge}
-            <span className="muted">{describe(cur)}</span>
-            <span className="spacer" />
-            <button onClick={() => onToggle(cur.lanes.map((l) => l.key), true)}>All</button>
-            {matching && matching.size < cur.lanes.length && matching.size > 0 && (
-              <button onClick={() => onToggle([...matching], true)} title="Lanes matching the search">
-                Matching ({matching.size})
+          <div className="picker-lanes-head stack">
+            <div className="row small">
+              <strong>{cur.name}</strong>
+              {cur.badge}
+              <span className="muted">{describe(cur)}</span>
+              <span className="spacer" />
+              <button className="link" aria-label="Close the lane list" title="Close" onClick={() => setCurrent(null)}>
+                ✕
               </button>
-            )}
-            <button onClick={() => onToggle(cur.lanes.map((l) => l.key), false)}>None</button>
-            <button className="link" aria-label="Close the lane list" title="Close" onClick={() => setCurrent(null)}>
-              ✕
-            </button>
+            </div>
+            <div className="row small">
+              <button
+                onClick={() =>
+                  onToggle(
+                    cur.lanes.map((l) => l.key),
+                    true,
+                  )
+                }
+              >
+                All
+              </button>
+              {matching && matching.size > 0 && (
+                <button onClick={() => onToggle([...matching], true)} title="Lanes matching the search">
+                  Matching ({matching.size})
+                </button>
+              )}
+              <button
+                onClick={() =>
+                  onToggle(
+                    cur.lanes.map((l) => l.key),
+                    false,
+                  )
+                }
+              >
+                None
+              </button>
+              <span className="spacer" />
+              <span className="muted">
+                {cur.lanes.filter((l) => selected.has(l.key)).length} / {cur.lanes.length} selected
+              </span>
+            </div>
           </div>
           <table className="grid small">
             <tbody>
@@ -243,14 +278,24 @@ export function ExperimentPicker({ experiments, selected, onToggle, onClear, opt
             return (
               <div className="sel-group" key={item.id}>
                 <div className="row small" style={{ gap: 6 }}>
-                  <button className="link" onClick={() => choose(item.id)} title="Show the lanes of this experiment" disabled={!offered.some((e) => e.id === item.id)}>
+                  <button
+                    className="link"
+                    onClick={() => choose(item.id)}
+                    title="Show the lanes of this experiment"
+                    disabled={!offered.some((e) => e.id === item.id)}
+                  >
                     {item.name}
                   </button>
                   <span className="muted">
                     {lanes.length} / {item.lanes.length} lanes
                   </span>
                   <span className="spacer" />
-                  <button className="link" aria-label={`Remove ${item.name} from the selection`} title="Remove this experiment" onClick={() => onToggle(lanes, false)}>
+                  <button
+                    className="link"
+                    aria-label={`Remove ${item.name} from the selection`}
+                    title="Remove this experiment"
+                    onClick={() => onToggle(lanes, false)}
+                  >
                     ✕
                   </button>
                 </div>
@@ -258,7 +303,11 @@ export function ExperimentPicker({ experiments, selected, onToggle, onClear, opt
                   {list.map((k) => (
                     <span className="chip" key={k}>
                       {laneByKey.get(k)?.name ?? k}
-                      <button aria-label={`Remove ${laneByKey.get(k)?.name ?? k} of ${item.name}`} title="Remove" onClick={() => onToggle([k], false)}>
+                      <button
+                        aria-label={`Remove ${laneByKey.get(k)?.name ?? k} of ${item.name}`}
+                        title="Remove"
+                        onClick={() => onToggle([k], false)}
+                      >
                         ×
                       </button>
                     </span>
