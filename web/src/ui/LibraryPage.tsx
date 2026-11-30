@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useState } from 'react';
 import { formatScore, hitsCsv, identify, summaryCsv, verdict, type Hit, type Identification, type IdentifySettings, type LibraryEntry } from '../core/identify';
+import { extraFieldsOf, extraKey, extraName, extraValue, laneSearchText, metadataColumns } from '../core/lanefields';
 import { isBandBased, isCoefficient, SIMILARITY_METHODS } from '../core/similarity';
 import type { Experiment, Lab, Lane, NormalisedLane, SimilarityMethod } from '../core/types';
 import { deleteLibraryEntries, saveLibraryEntries } from '../storage/db';
@@ -25,7 +26,8 @@ interface Run {
   queries: { lane: LaneEntry; result: Identification<Ref> }[];
 }
 
-type TypeSource = 'custom' | 'genus+species' | 'species' | 'mlst' | 'strain';
+/** Built-in sources, or `extra:<field>` for a user-defined lane field. */
+type TypeSource = 'custom' | 'genus+species' | 'species' | 'mlst' | 'strain' | `extra:${string}`;
 
 const TYPE_SOURCES: [TypeSource, string][] = [
   ['custom', 'Type name below'],
@@ -41,8 +43,10 @@ function typeFromMeta(l: Lane, source: TypeSource, custom: string): string {
       return custom.trim();
     case 'genus+species':
       return [l.meta.genus, l.meta.species].map((s) => s.trim()).filter(Boolean).join(' ');
-    default:
-      return l.meta[source].trim();
+    default: {
+      const extra = extraName(source);
+      return (extra !== null ? extraValue(l, extra) : l.meta[source as keyof Lane['meta']]).trim();
+    }
   }
 }
 
@@ -92,6 +96,11 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
     [library, laneByKey],
   );
   const types = useMemo(() => [...new Set(library.map((r) => r.type))].sort((a, b) => a.localeCompare(b)), [library]);
+  const extraFields = useMemo(() => extraFieldsOf(experiments.filter((e) => e.status === 'complete')), [experiments]);
+  const typeSources = useMemo(
+    () => [...TYPE_SOURCES, ...extraFields.map((f): [TypeSource, string] => [extraKey(f), `${f} of each lane`])],
+    [extraFields],
+  );
 
   const [selected, setSelected] = useState<Set<string>>(() => new Set((initialQueries ?? []).filter((k) => laneByKey.has(k))));
   const [filter, setFilter] = useState('');
@@ -114,7 +123,7 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
 
   const matchesFilter = (l: LaneEntry, f: string) => {
     if (!f.trim()) return true;
-    const hay = [l.exp.name, l.lane.name, l.lab?.name, l.lab?.country, libByKey.get(l.key)?.type, ...Object.values(l.lane.meta)].join(' ').toLowerCase();
+    const hay = [l.exp.name, l.lane.name, l.lab?.name, l.lab?.country, libByKey.get(l.key)?.type, laneSearchText(l.lane)].join(' ').toLowerCase();
     return f
       .toLowerCase()
       .split(/\s+/)
@@ -251,7 +260,7 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
             <label className="field">
               <span>Type of each reference</span>
               <select value={typeSource} onChange={(e) => setTypeSource(e.target.value as TypeSource)}>
-                {TYPE_SOURCES.map(([k, l]) => (
+                {typeSources.map(([k, l]) => (
                   <option key={k} value={k}>
                     {l}
                   </option>
@@ -416,7 +425,7 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
           ) : !run ? (
             <div className="empty">Select lanes on the left and press Identify to rank the closest reference lanes.</div>
           ) : (
-            <Results run={run} top={top} current={Math.min(current, run.queries.length - 1)} onSelect={setCurrent} />
+            <Results run={run} extraFields={extraFields} top={top} current={Math.min(current, run.queries.length - 1)} onSelect={setCurrent} />
           )}
         </div>
       </div>
@@ -424,13 +433,32 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
   );
 }
 
-function Results({ run, top, current, onSelect }: { run: Run; top: number; current: number; onSelect: (i: number) => void }) {
+function Results({
+  run,
+  extraFields,
+  top,
+  current,
+  onSelect,
+}: {
+  run: Run;
+  /** User-defined lane fields, written with the fixed metadata in the CSV exports. */
+  extraFields: string[];
+  top: number;
+  current: number;
+  onSelect: (i: number) => void;
+}) {
   const { settings } = run;
   const coefficient = isCoefficient(settings.similarity);
   const bandBased = isBandBased(settings.similarity);
   const q = run.queries[current];
   const base = safeFilename(`identification-${settings.similarity}`);
-  const queries = run.queries.map((x) => ({ name: x.lane.name, lane: { mw: x.lane.norm.mw, profile: x.lane.norm.profile }, result: x.result }));
+  const meta = metadataColumns(extraFields);
+  const queries = run.queries.map((x) => ({
+    name: x.lane.name,
+    fields: meta.values(x.lane.lane),
+    lane: { mw: x.lane.norm.mw, profile: x.lane.norm.profile },
+    result: x.result,
+  }));
   const refName = (r: Ref) => r.lane.name;
   const cutText =
     settings.cutoff === null ? 'no cut-off' : coefficient ? `cut-off ${settings.cutoff}%` : `cut-off distance ${settings.cutoff}`;
@@ -443,8 +471,8 @@ function Results({ run, top, current, onSelect }: { run: Run; top: number; curre
           {bandBased && ` · tolerance ${settings.tolerance}% (±${q.result.tolerance.toPrecision(3)})`} · {cutText}
         </span>
         <span className="spacer" />
-        <button onClick={() => downloadText(`${base}-summary.csv`, summaryCsv(queries, refName), 'text/csv')}>Summary CSV</button>
-        <button onClick={() => downloadText(`${base}-matches.csv`, hitsCsv(queries, refName, top), 'text/csv')} title={`The ${top} closest references of every lane`}>
+        <button onClick={() => downloadText(`${base}-summary.csv`, summaryCsv(queries, refName, meta.headers), 'text/csv')}>Summary CSV</button>
+        <button onClick={() => downloadText(`${base}-matches.csv`, hitsCsv(queries, refName, top, meta.headers), 'text/csv')} title={`The ${top} closest references of every lane`}>
           Matches CSV
         </button>
       </div>

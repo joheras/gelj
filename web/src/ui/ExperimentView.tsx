@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import type { LibraryEntry } from '../core/identify';
+import { extraValue, laneFieldsOf } from '../core/lanefields';
 import { labLabel, type Experiment, type Lab, type Lane, type Marker } from '../core/types';
 import { saveExperiment } from '../storage/db';
 import { ExperimentReport } from './ExperimentReport';
 import { downloadText, safeFilename } from './imageio';
 import { LabSelect } from './Labs';
-import { LaneMetaEditor } from './Wizard';
+import { LaneMetaEditor } from './LaneMetaEditor';
 
 interface Props {
   experiment: Experiment;
@@ -24,28 +25,34 @@ export function ExperimentView({ experiment, markers, labs, library, onBack, onE
   const [name, setName] = useState(experiment.name);
   const [comments, setComments] = useState(experiment.comments);
   const [labId, setLabId] = useState<string | null>(experiment.labId ?? null);
+  const [laneFields, setLaneFields] = useState<string[]>(() => laneFieldsOf(experiment));
   const [report, setReport] = useState(false);
   const dirty =
-    lanes !== experiment.lanes || name !== experiment.name || comments !== experiment.comments || labId !== (experiment.labId ?? null);
+    lanes !== experiment.lanes || name !== experiment.name || comments !== experiment.comments || labId !== (experiment.labId ?? null) ||
+    laneFields.join('\n') !== laneFieldsOf(experiment).join('\n');
   const lab = labs.find((l) => l.id === labId);
   const marker = markers.find((m) => m.id === experiment.markerId);
   const H = 360;
   const libraryType = (l: Lane) => library.find((r) => r.id === `${experiment.id}/${l.id}`)?.type;
   const sampleLanes = lanes.filter((l) => !l.isReference && experiment.normalised.some((n) => n.laneId === l.id));
 
+  const { laneFields: _old, ...base } = experiment;
+  void _old;
+  const edited: Experiment = { ...base, name: name.trim() || experiment.name, comments, lanes, labId, ...(laneFields.length ? { laneFields } : {}) };
+
   const save = async () => {
-    await saveExperiment({ ...experiment, name: name.trim() || experiment.name, comments, lanes, labId });
+    await saveExperiment(edited);
     notify('Experiment saved.');
   };
 
   const exportBands = () => {
     const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
-    const rows = [['laboratory', 'city', 'country', 'lane', 'reference', 'strain', 'genus', 'species', 'country', 'mlst', 'band', 'position', 'molecular_weight'].join(',')];
+    const rows = [['laboratory', 'city', 'country', 'lane', 'reference', 'strain', 'genus', 'species', 'country', 'mlst', ...laneFields, 'band', 'position', 'molecular_weight'].map((h) => (/^[a-z_]+$/.test(h) ? h : q(h))).join(',')];
     for (const l of lanes) {
       const n = experiment.normalised.find((x) => x.laneId === l.id);
       n?.mw.forEach((mw, i) =>
         rows.push(
-          [q(lab?.name ?? ''), q(lab?.city ?? ''), q(lab?.country ?? ''), q(l.name), l.isReference, q(l.meta.strain), q(l.meta.genus), q(l.meta.species), q(l.meta.country), q(l.meta.mlst), i + 1, n.positions[i].toFixed(2), mw.toFixed(3)].join(','),
+          [q(lab?.name ?? ''), q(lab?.city ?? ''), q(lab?.country ?? ''), q(l.name), l.isReference, q(l.meta.strain), q(l.meta.genus), q(l.meta.species), q(l.meta.country), q(l.meta.mlst), ...laneFields.map((f) => q(extraValue(l, f))), i + 1, n.positions[i].toFixed(2), mw.toFixed(3)].join(','),
         ),
       );
     }
@@ -55,7 +62,7 @@ export function ExperimentView({ experiment, markers, labs, library, onBack, onE
   if (report) {
     return (
       <ExperimentReport
-        experiment={{ ...experiment, name: name.trim() || experiment.name, comments, lanes, labId }}
+        experiment={edited}
         marker={marker}
         lab={lab}
         unsaved={dirty}
@@ -209,7 +216,15 @@ export function ExperimentView({ experiment, markers, labs, library, onBack, onE
         </div>
         <div className="card stack">
           <h3>Lane metadata</h3>
-          <LaneMetaEditor lanes={lanes} onChange={setLanes} />
+          <LaneMetaEditor
+            lanes={lanes}
+            fields={laneFields}
+            experimentId={experiment.id}
+            onChange={(next, f) => {
+              setLanes(next);
+              setLaneFields(f);
+            }}
+          />
         </div>
       </div>
     </div>

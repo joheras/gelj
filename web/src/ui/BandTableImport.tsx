@@ -129,6 +129,7 @@ export function BandTableImport({ labs, defaultLabId, onDone, onCancel }: Props)
         source: { file: loaded.file, layout: mapping.layout, values: mapping.values },
         labId,
         labs,
+        fields: result.fields,
       });
       for (const l of newLabs) await saveLab(l);
       for (const e of experiments) await saveExperiment(e);
@@ -161,6 +162,9 @@ export function BandTableImport({ labs, defaultLabId, onDone, onCancel }: Props)
 
   const hasLabColumn = mapping?.meta.lab !== undefined;
   const preview = result?.lanes ?? [];
+  // Columns not mapped to the lane, its metadata or its bands: candidates for user-defined lane fields.
+  const mappedColumns = new Set(mapping ? [mapping.lane, mapping.reference, ...mapping.bands, ...Object.values(mapping.meta)] : []);
+  const otherColumns = headers.flatMap((_, i) => (mappedColumns.has(i) ? [] : [i]));
 
   return (
     <div className="stack" style={{ gap: 16 }}>
@@ -284,6 +288,30 @@ export function BandTableImport({ labs, defaultLabId, onDone, onCancel }: Props)
                 </div>
               </div>
             )}
+            {otherColumns.length > 0 && (
+              <div className="stack">
+                <span className="small muted">
+                  Other columns to import as lane fields (extra columns of the lane details table, usable as dendrogram labels); unticked columns are
+                  ignored.
+                </span>
+                <div className="row small" style={{ maxHeight: 140, overflow: 'auto' }}>
+                  {otherColumns.map((i) => (
+                    <label className="check" key={i}>
+                      <input
+                        type="checkbox"
+                        checked={(mapping.extra ?? []).includes(i)}
+                        onChange={(e) =>
+                          update({
+                            extra: e.target.checked ? [...(mapping.extra ?? []), i].sort((a, b) => a - b) : (mapping.extra ?? []).filter((x) => x !== i),
+                          })
+                        }
+                      />
+                      {headers[i] || `column ${i + 1}`}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="card stack">
@@ -322,6 +350,9 @@ export function BandTableImport({ labs, defaultLabId, onDone, onCancel }: Props)
                     {META_FIELDS.filter(([f]) => mapping.meta[f] !== undefined).map(([f, l]) => (
                       <th key={f}>{l}</th>
                     ))}
+                    {result?.fields.map((f) => (
+                      <th key={`extra:${f}`}>{f}</th>
+                    ))}
                     <th>Bands</th>
                     <th>{mapping.values === 'mw' ? `Molecular weights${mapping.scale !== 1 ? ' (scaled)' : ''}` : 'Positions (%)'}</th>
                   </tr>
@@ -334,6 +365,9 @@ export function BandTableImport({ labs, defaultLabId, onDone, onCancel }: Props)
                       </td>
                       {META_FIELDS.filter(([f]) => mapping.meta[f] !== undefined).map(([f]) => (
                         <td key={f}>{f === 'lab' ? l.lab : l.meta[f]}</td>
+                      ))}
+                      {result?.fields.map((f) => (
+                        <td key={`extra:${f}`}>{l.extra[f]}</td>
                       ))}
                       <td>{l.values.length}</td>
                       <td className="muted">{l.values.map((v) => Number(v.toPrecision(5))).join(', ')}</td>

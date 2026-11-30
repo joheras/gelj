@@ -1,3 +1,4 @@
+import { laneFieldsOf } from '../core/lanefields';
 import type { NormalisedLaneData } from '../core/normalise';
 import type { Experiment, GrayImage, Lane, NormalisedLane, PreprocessStep } from '../core/types';
 import { uid } from '../core/uid';
@@ -19,6 +20,8 @@ export interface WorkState {
   labId: string | null;
   /** Operations that turned `original` into `image`; null when unknown (experiments saved before they were recorded). */
   preprocessing: PreprocessStep[] | null;
+  /** User-defined lane fields (extra columns of the lane details table). */
+  laneFields: string[];
 }
 
 export function newWork(image: GrayImage, name: string, labId: string | null = null): WorkState {
@@ -36,6 +39,7 @@ export function newWork(image: GrayImage, name: string, labId: string | null = n
     bandColour: '#2f7dff',
     labId,
     preprocessing: [],
+    laneFields: [],
   };
 }
 
@@ -55,6 +59,7 @@ export async function workFromExperiment(e: Experiment): Promise<WorkState> {
     bandColour: e.bandColour,
     labId: e.labId ?? null,
     preprocessing: e.preprocessing ?? null,
+    laneFields: laneFieldsOf(e),
   };
 }
 
@@ -85,6 +90,7 @@ export async function experimentFromWork(
     bandColour: w.bandColour,
     labId: w.labId,
     ...(w.preprocessing ? { preprocessing: w.preprocessing } : {}),
+    ...(w.laneFields.length ? { laneFields: w.laneFields } : {}),
   };
 }
 

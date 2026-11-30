@@ -22,6 +22,7 @@ import { CurveChart, ProfileChart } from './Charts';
 import { encodeNormalised, experimentFromWork, type WorkState } from './experimentio';
 import { GelCanvas, type Point, type PointerKind } from './GelCanvas';
 import { LabSelect } from './Labs';
+import { LaneMetaEditor } from './LaneMetaEditor';
 
 const STEPS = [
   { id: 'crop', group: 'Step 1. Image preprocessing', label: '1.1 Crop' },
@@ -1200,7 +1201,8 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
             <textarea rows={2} value={work.comments} onChange={(e) => setWork((w) => ({ ...w, comments: e.target.value }))} />
           </label>
           <p className="small muted">
-            Fill in the lane names and metadata in the table below the gel; they are used to label dendrograms and can be edited later.
+            Fill in the lane names and metadata in the table below the gel; they are used to label dendrograms and can be edited later. Use{' '}
+            <i>+ Add field</i> to add your own columns (e.g. source, date of isolation).
           </p>
         </>
       );
@@ -1233,7 +1235,12 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
         <GelCanvas image={displayImage} draw={draw} onPointer={onPointer} cursor={cursor} zoom={zoom} />
         {step === 'details' && (
           <div className="stage-bottom">
-            <LaneMetaEditor lanes={sortLanes(lanes)} onChange={(next) => setWork((w) => ({ ...w, lanes: next }))} />
+            <LaneMetaEditor
+              lanes={sortLanes(lanes)}
+              fields={work.laneFields}
+              experimentId={work.id}
+              onChange={(next, laneFields) => setWork((w) => ({ ...w, lanes: next, laneFields }))}
+            />
           </div>
         )}
       </div>
@@ -1311,54 +1318,5 @@ function MwInput({ index, value, onChange }: { index: number; value: string; onC
       <span>Band {index + 1}</span>
       <input type="number" min={0} step="any" value={value} onChange={(e) => onChange(e.target.value)} />
     </>
-  );
-}
-
-const META_FIELDS: [keyof Lane['meta'], string][] = [
-  ['strain', 'Strain number'],
-  ['genus', 'Genus'],
-  ['species', 'Species'],
-  ['country', 'Country'],
-  ['mlst', 'MLST'],
-  ['comments', 'Comments'],
-];
-
-export function LaneMetaEditor({ lanes, onChange }: { lanes: Lane[]; onChange: (lanes: Lane[]) => void }) {
-  const update = (id: string, patch: Partial<Lane>) => onChange(lanes.map((l) => (l.id === id ? { ...l, ...patch } : l)));
-  return (
-    <div className="table-wrap">
-      <table className="grid small">
-        <thead>
-          <tr>
-            <th>Lane</th>
-            {META_FIELDS.map(([, label]) => (
-              <th key={label}>{label}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {lanes.map((l) => (
-            <tr key={l.id}>
-              <td style={{ minWidth: 130 }}>
-                <div className="row" style={{ flexWrap: 'nowrap', gap: 4 }}>
-                  <input type="text" value={l.name} onChange={(e) => update(l.id, { name: e.target.value })} aria-label="Lane name" />
-                  {l.isReference && <span className="badge ref">ref</span>}
-                </div>
-              </td>
-              {META_FIELDS.map(([key, label]) => (
-                <td key={key} style={{ minWidth: 100 }}>
-                  <input
-                    type="text"
-                    value={l.meta[key]}
-                    aria-label={label}
-                    onChange={(e) => update(l.id, { meta: { ...l.meta, [key]: e.target.value } })}
-                  />
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
   );
 }

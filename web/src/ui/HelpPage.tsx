@@ -50,6 +50,26 @@ export function HelpPage() {
           </ol>
         </div>
         <div className="card">
+          <h3>Lane details and your own fields</h3>
+          <p>
+            In step <i>5.1 Lane details</i> (and in <i>Lane metadata</i> on the experiment page) the table under the gel holds the name of each
+            lane and its strain number, genus, species, country, MLST and comments. Add your own columns with <i>+ Add field</i> (for
+            instance <i>Source</i>, <i>Date of isolation</i>, <i>Antibiotic resistance</i>) and fill them like the other cells. Each column
+            header has buttons to rename the field (✎), move it left or right (◂ ▸) and remove it with its values (✕).
+          </p>
+          <p>
+            Fields belong to the experiment, but the names you have used in other experiments are suggested as you type (and listed as{' '}
+            <i>Used before</i>), and <i>Use the fields of…</i> copies the field list of another experiment, so the same fields are easy to
+            reuse. Fields with the same name (ignoring capitals) are treated as one across experiments.
+          </p>
+          <p style={{ margin: 0 }}>
+            Your fields work like the built-in ones: they are dendrogram labels on the Compare page (and so appear in the clusters and band
+            matrix CSVs), are searched by the lane filters, can give the type of library references, and are included in the bands CSV, the
+            identification CSVs, the printable reports and backups. When importing a band table, columns that are not mapped to anything
+            else can be imported as fields.
+          </p>
+        </div>
+        <div className="card">
           <h3>Interpreting a comparison</h3>
           <ul>
             <li>
@@ -88,8 +108,8 @@ export function HelpPage() {
           <ul>
             <li>
               <b>Building the library</b> — on the <i>Library</i> page, select lanes of known type from complete experiments and add them
-              with a type name (pulsotype, ribotype, species…), or take the type from each lane&apos;s genus and species, species, MLST or
-              strain number. Marker lanes cannot be references. Filter the library by type, click a type to change it for one lane, use{' '}
+              with a type name (pulsotype, ribotype, species…), or take the type from each lane&apos;s genus and species, species, MLST,
+              strain number or one of your own lane fields. Marker lanes cannot be references. Filter the library by type, click a type to change it for one lane, use{' '}
               <i>Rename type…</i> to rename every lane of a type, and <i>Remove</i> to take a lane out of the library (the experiment is not
               changed). The library is included in backups.
             </li>
@@ -114,7 +134,7 @@ export function HelpPage() {
           <p>
             Use <i>Import band table</i> on the Experiments page to bring band data exported from GelCompar II / BioNumerics (band-matching or
             character tables, lists of bands), GelJ or a spreadsheet as CSV or tab-delimited text. Map the columns (lane key, strain, genus,
-            species, country, MLST, comments, laboratory, bands), check the preview and import: each table becomes an experiment of lanes
+            species, country, MLST, comments, laboratory, bands; other columns can become lane fields), check the preview and import: each table becomes an experiment of lanes
             drawn from their bands.
           </p>
           <p style={{ margin: 0 }}>

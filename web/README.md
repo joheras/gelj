@@ -61,6 +61,14 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
   - Both state the software version and build commit, the generation date and the SHA-256 checksum of every
     image used, and suggest a methods paragraph. They are a print view (`src/ui/Report.tsx`) with print CSS,
     so no PDF library is needed.
+- **Lane metadata**: strain number, genus, species, country, MLST and comments, plus **user-defined fields**
+  (GelJ's "added info"): extra columns such as *Source* or *Date of isolation* added, renamed, reordered and
+  removed in the lane details table (step 5.1 and the experiment page). Fields belong to each experiment
+  (`Experiment.laneFields`, values in `Lane.extra`); the names used in other experiments are suggested and any
+  experiment's field list can be copied, so no separate template store is needed. Fields with the same name
+  (ignoring case) are one column across experiments: dendrogram labels and clusters/band-matrix CSVs, lane
+  filters, library types, bands and identification CSVs, printable reports, backups and band-table import
+  (unmapped columns can become fields). Logic in `src/core/lanefields.ts`.
 - **Markers** shipped with GelJ plus user-defined markers.
 - **Laboratories** (name, city, country) assigned to experiments, as in GelJ where each user belonged to a
   lab. Your own lab is preselected for new experiments; labs can label dendrograms, filter lanes and are
