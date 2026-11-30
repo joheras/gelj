@@ -1,6 +1,7 @@
 // Turns the experiments read from desktop GelJ (core/desktop.ts) into GelJ Web experiments, markers,
 // laboratories and comparisons.
 import { renderBandLane } from './bandtable';
+import { cleanFieldName, fieldNameError } from './lanefields';
 import type { DesktopArchive, DesktopExperiment, DesktopLane, DesktopMarker } from './desktop';
 import { createImage, resize, rowProfile, signalFn } from './image';
 import { migrationModel, molecularWeight, normaliseLanes } from './normalise';
@@ -143,9 +144,34 @@ function montage(images: GrayImage[], w: number, h: number, bg: number): GrayIma
   return out;
 }
 
-function laneComments(l: DesktopLane): string {
-  const extra = l.added.filter((a) => a.field || a.value).map((a) => `${a.field}: ${a.value}`);
-  return [l.comments, ...extra].filter(Boolean).join('; ');
+/**
+ * The desktop's per-lane "added info" becomes user-defined lane fields (in first-seen order, names matched
+ * ignoring case). Entries whose name cannot be a field (empty, too long, or the name of a fixed column such as
+ * "Strain") stay in the lane comments as "name: value".
+ */
+function addedInfoFields(lanes: DesktopLane[]): { fields: string[]; extra: (Record<string, string> | undefined)[]; comments: string[] } {
+  const fields: string[] = [];
+  const extra: (Record<string, string> | undefined)[] = [];
+  const comments: string[] = [];
+  for (const l of lanes) {
+    const values: Record<string, string> = {};
+    const leftover: string[] = [];
+    for (const a of l.added) {
+      const value = a.value.trim();
+      if (!a.field.trim() && !value) continue;
+      const name = cleanFieldName(a.field);
+      let field = fields.find((f) => f.toLowerCase() === name.toLowerCase());
+      if (!field && fieldNameError(name, fields) === null) {
+        field = name;
+        fields.push(name);
+      }
+      if (!field) leftover.push(`${a.field}: ${a.value}`);
+      else if (value) values[field] = values[field] ? `${values[field]}; ${value}` : value;
+    }
+    extra.push(Object.keys(values).length ? values : undefined);
+    comments.push([l.comments, ...leftover].filter(Boolean).join('; '));
+  }
+  return { fields, extra, comments };
 }
 
 function parseDate(s: string): number | null {
@@ -195,6 +221,7 @@ async function planExperiment(
   const darkBackground = !hasImages || median(all) < 128;
   const gel = montage(laneImages, W, H, darkBackground ? 0 : 255);
 
+  const added = addedInfoFields(lanes);
   const webLanes: Lane[] = lanes.map((l, i) => ({
     id: uid(),
     name: l.strain || String(i + 1),
@@ -202,7 +229,8 @@ async function planExperiment(
     isReference: refIds.has(l.id),
     threshold: 0,
     bands: [...l.bands].sort((a, b) => a - b),
-    meta: { genus: l.genus, species: l.species, country: l.country, mlst: l.mlst, strain: l.strain, comments: laneComments(l) },
+    meta: { genus: l.genus, species: l.species, country: l.country, mlst: l.mlst, strain: l.strain, comments: added.comments[i] },
+    ...(added.extra[i] ? { extra: added.extra[i] } : {}),
   }));
   const refs = webLanes.filter((l) => l.isReference);
   const firstRef = lanes.find((l) => refIds.has(l.id));
@@ -299,6 +327,7 @@ async function planExperiment(
     markerId: marker?.id ?? null,
     referenceMw,
     lanes: webLanes,
+    ...(added.fields.length ? { laneFields: added.fields } : {}),
     normalised,
     bandColour: '#2f7dff',
     labId: labs.resolve(d.user?.lab ?? null),

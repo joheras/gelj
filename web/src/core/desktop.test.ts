@@ -89,7 +89,10 @@ describe('experiment export ZIP', async () => {
     expect(e.referenceMw).toEqual([500, 400, 300, 200, 110, 50]);
     expect(e.lanes.map((l) => l.name)).toEqual(['1', 'SE-101', 'SE-102', 'SE-103, repeat', '5']);
     expect(e.lanes.filter((l) => l.isReference)).toHaveLength(2);
-    expect(e.lanes[1].meta).toMatchObject({ genus: 'Salmonella', comments: 'Patient 1, stool; Population: Hospital A; Serovar: Enteritidis' });
+    // The desktop's added info becomes user-defined lane fields.
+    expect(e.lanes[1].meta).toMatchObject({ genus: 'Salmonella', comments: 'Patient 1, stool' });
+    expect(e.laneFields).toEqual(['Population', 'Serovar']);
+    expect(e.lanes[1].extra).toEqual({ Population: 'Hospital A', Serovar: 'Enteritidis' });
     expect(e.comments).toContain(provenanceTag(p.desktop));
     expect(e.comments).toContain('Ana García (agarcia)');
     expect(e.normalised).toHaveLength(5);

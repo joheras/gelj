@@ -137,7 +137,7 @@ from canonical file paths); both are handled. ZIP files are written by `java.uti
 | Lane images (`.tiff`) | The processed gel is the lane images side by side (one lane rectangle per lane); the desktop's gel image is kept as the original image when the browser can decode it |
 | `isMarker` | Reference lane |
 | Genus, species, strain number, country, MLST, comments | Lane details; the strain number is also the lane name |
-| `LaneAddedInfo` fields | Appended to the lane comments as `Field: value` |
+| `LaneAddedInfo` fields | User-defined lane fields of the experiment (one column per field name, values per lane); a name that cannot be a field (empty, too long or a fixed column such as *Strain*) is appended to the lane comments as `Field: value` |
 | `.bands2` | Band positions |
 | `.mw` of the first reference lane | Reference molecular weights |
 | Comparisons (backups with tables) | Saved comparisons with the same measure, linkage and tolerance |
