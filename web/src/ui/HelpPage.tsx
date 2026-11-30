@@ -43,7 +43,10 @@ export function HelpPage() {
               laboratories in the <i>Labs</i> section; the one marked as <i>my lab</i> is preselected for new experiments.
             </li>
             <li>
-              <b>Comparison</b> — select lanes from any experiment and build a dendrogram with band-based coefficients (Dice, Jaccard,
+              <b>Comparison</b> — search the experiments (by name, laboratory, date such as <i>2025-03</i>, or lane metadata such as strain
+              or species) with the arrow keys or the mouse, choose one and tick the lanes to compare; add lanes from as many experiments as
+              needed. The selection is listed per experiment, where single lanes or whole experiments can be removed; with a search typed,{' '}
+              <i>Select … matching lanes</i> adds every lane that matches it. Then build a dendrogram with band-based coefficients (Dice, Jaccard,
               Ochiai, Jeffrey&apos;s X, band difference, with a tolerance) or curve-based measures (Pearson, cosine, Euclidean, Manhattan) and
               UPGMA, UPGMC, single, complete, mean or Ward linkage.
             </li>
@@ -58,8 +61,15 @@ export function HelpPage() {
               <i>Cluster</i> column. <i>Clusters CSV</i> exports the assignment; the cut-off is saved with the comparison.
             </li>
             <li>
+              <b>Colours</b> — open <i>Colours</i> above the dendrogram to pick a palette (default, colour-blind safe, or greyscale for
+              black-and-white printing), change the colour of the branches, band ticks, node values, bootstrap values and cut-off line, and
+              give each cluster of the current cut-off its own colour (clusters are identified by their number). <i>Reset</i> restores the
+              defaults. The colours are used in the SVG and PNG exports and in the report, and are saved with the comparison; saving again
+              under the same name updates the opened comparison.
+            </li>
+            <li>
               <b>Bootstrap</b> — resamples the characters (band classes for band-based measures, profile points for curve-based ones) and
-              rebuilds the tree. The blue number at each branch is the percentage of replicates that contain the same group of lanes; values
+              rebuilds the tree. The number at each branch (blue by default) is the percentage of replicates that contain the same group of lanes; values
               above about 70% indicate a robust group. Together with the cophenetic correlation it tells how well the dendrogram represents
               the data.
             </li>
@@ -87,7 +97,7 @@ export function HelpPage() {
           <h3>Reference library and identification</h3>
           <ul>
             <li>
-              <b>Building the library</b> — on the <i>Library</i> page, select lanes of known type from complete experiments and add them
+              <b>Building the library</b> — on the <i>Library</i> page, select lanes of known type from complete experiments (with the same experiment search as the Compare page) and add them
               with a type name (pulsotype, ribotype, species…), or take the type from each lane&apos;s genus and species, species, MLST or
               strain number. Marker lanes cannot be references. Filter the library by type, click a type to change it for one lane, use{' '}
               <i>Rename type…</i> to rename every lane of a type, and <i>Remove</i> to take a lane out of the library (the experiment is not
