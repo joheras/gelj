@@ -2,6 +2,7 @@
 // fields missing in backups made by older versions get their default values.
 import { LINKAGES } from '../core/cluster';
 import type { LibraryEntry } from '../core/identify';
+import { parseColours } from '../core/palette';
 import { SIMILARITY_METHODS } from '../core/similarity';
 import type { Comparison, Experiment, Lab, Lane, Marker, NormalisedLane, PreprocessStep } from '../core/types';
 import { EMPTY_META } from '../core/types';
@@ -149,6 +150,7 @@ function comparison(v: unknown): Comparison {
       : 'dendrogram+images+bands',
     fields: Array.isArray(v.fields) ? (v.fields.filter((f) => typeof f === 'string') as Comparison['fields']) : ['lane'],
     comments: str(v.comments),
+    ...(parseColours(v.colours) ? { colours: parseColours(v.colours) } : {}),
   };
 }
 

@@ -4,6 +4,7 @@ import { leafOrder, type ClusterNode } from '../core/cluster';
 import { chunk } from '../core/report';
 import { isBandBased } from '../core/similarity';
 import { labLabel, type Experiment, type Lab, type Lane, type Linkage, type Marker, type NormalisedLane, type OutputMode, type SimilarityMethod } from '../core/types';
+import type { DendroColours } from '../core/palette';
 import { BUILD } from './buildInfo';
 import { Dendrogram, type DendroCut, type DendroLeaf } from './Dendrogram';
 import { ChecksumTable, KeyValues, ReportSection, ReportShell } from './Report';
@@ -37,6 +38,8 @@ interface Props {
   /** Bootstrap replicates behind `support`. */
   replicates: number | null;
   markers: Marker[];
+  /** Dendrogram colours (defaults when absent). */
+  colours?: DendroColours;
   /** Further settings to list (e.g. how the tolerance was optimised). */
   extraSettings?: [string, ReactNode][];
   onClose: () => void;
@@ -54,7 +57,7 @@ const MATRIX_BLOCK = 22;
 const BAND_BLOCK = 40;
 
 /** Printable report of a comparison: settings, lanes, dendrogram, clusters and matrices. */
-export function ComparisonReport({ result: r, tolerancePercent, output, cut, support, replicates, markers, extraSettings = [], onClose }: Props) {
+export function ComparisonReport({ result: r, tolerancePercent, output, cut, support, replicates, markers, colours, extraSettings = [], onClose }: Props) {
   const [generated] = useState(() => new Date());
   const order = useMemo(() => leafOrder(r.tree), [r.tree]);
   const bandBased = isBandBased(r.similarity);
@@ -164,6 +167,7 @@ export function ComparisonReport({ result: r, tolerancePercent, output, cut, sup
             showValues={false}
             cut={cut}
             support={support}
+            colours={colours}
           />
         </div>
         <p className="report-note">

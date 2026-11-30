@@ -2,7 +2,7 @@ import { forwardRef } from 'react';
 import type { ClusterNode } from '../core/cluster';
 import { leafOrder } from '../core/cluster';
 import type { OutputMode } from '../core/types';
-import { CLUSTER_COLOURS } from './clusterColours';
+import { clusterColour, DEFAULT_COLOURS, type DendroColours } from '../core/palette';
 
 export interface DendroLeaf {
   /** Label columns. */
@@ -25,8 +25,6 @@ export interface DendroCut {
   label: string;
 }
 
-const INK = '#1c2430';
-
 interface Props {
   tree: ClusterNode;
   leaves: DendroLeaf[];
@@ -38,6 +36,8 @@ interface Props {
   cut?: DendroCut | null;
   /** Bootstrap support (0..100) of the internal nodes. */
   support?: Map<ClusterNode, number> | null;
+  /** Colours of the branches, bands, labels and clusters (defaults when absent). */
+  colours?: DendroColours;
 }
 
 const FONT = 'system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif';
@@ -47,7 +47,7 @@ function textWidth(s: string, size = 12) {
 }
 
 export const Dendrogram = forwardRef<SVGSVGElement, Props>(function Dendrogram(
-  { tree, leaves, headers, coefficient, output, title, showValues, cut, support },
+  { tree, leaves, headers, coefficient, output, title, showValues, cut, support, colours = DEFAULT_COLOURS },
   ref,
 ) {
   const withImages = output === 'dendrogram+images+bands' || output === 'dendrogram+images';
@@ -81,17 +81,23 @@ export const Dendrogram = forwardRef<SVGSVGElement, Props>(function Dendrogram(
     const a = groupOf(node.left);
     return a !== 0 && a === groupOf(node.right) ? a : 0;
   };
-  const colourOf = (g: number) => (g ? CLUSTER_COLOURS[(g - 1) % CLUSTER_COLOURS.length] : INK);
+  const INK = colours.branch;
+  const colourOf = (g: number) => (g ? clusterColour(colours, g) : INK);
 
+  // Paths grouped by colour and kind (clustered branches are drawn thicker), keyed `${clustered}|${colour}`.
   const lines = new Map<string, string[]>();
-  const addLine = (colour: string, d: string) => lines.set(colour, [...(lines.get(colour) ?? []), d]);
+  const addLine = (colour: string, d: string, clustered = false) => {
+    const k = `${clustered ? 1 : 0}|${colour}`;
+    lines.set(k, [...(lines.get(k) ?? []), d]);
+  };
   const values: { x: number; y: number; v: string; s?: number }[] = [];
   const walk = (node: ClusterNode): { x: number; y: number } => {
     if (!node.left || !node.right) return { x: left + treeW, y: rowY.get(node.index)! };
     const a = walk(node.left);
     const b = walk(node.right);
     const x = Math.min(xOf(node.height), a.x, b.x);
-    addLine(colourOf(groupOf(node)), `M${x},${a.y}V${b.y}M${x},${a.y}H${a.x}M${x},${b.y}H${b.x}`);
+    const g = groupOf(node);
+    addLine(colourOf(g), `M${x},${a.y}V${b.y}M${x},${a.y}H${a.x}M${x},${b.y}H${b.x}`, g !== 0);
     const y = (a.y + b.y) / 2;
     values.push({
       x,
@@ -151,10 +157,15 @@ export const Dendrogram = forwardRef<SVGSVGElement, Props>(function Dendrogram(
         <text x={left} y={36} fontSize={11} fill="#555">
           {[
             cut && `Cut-off ${cut.label}: ${clusterCount} cluster${clusterCount === 1 ? '' : 's'}, ${singletons} unclustered lane${singletons === 1 ? '' : 's'}`,
-            support && 'Bootstrap support (%) in blue',
           ]
             .filter(Boolean)
             .join(' · ')}
+          {support && (
+            <>
+              {cut ? ' · ' : ''}
+              <tspan fill={colours.support}>■</tspan> Bootstrap support (%)
+            </>
+          )}
         </text>
       )}
       {/* axis */}
@@ -175,20 +186,20 @@ export const Dendrogram = forwardRef<SVGSVGElement, Props>(function Dendrogram(
           {coefficient ? 'Similarity (%)' : 'Distance'}
         </text>
       </g>
-      {[...lines].map(([colour, d]) => (
-        <path key={colour} d={d.join('')} stroke={colour} strokeWidth={colour === INK ? 1.3 : 1.8} fill="none" />
+      {[...lines].map(([k, d]) => (
+        <path key={k} d={d.join('')} stroke={k.slice(2)} strokeWidth={k.startsWith('1') ? 1.8 : 1.3} fill="none" />
       ))}
       {cut && (
         <g>
-          <line x1={cutX} x2={cutX} y1={top - 14} y2={top + n * rowH} stroke="#d62728" strokeWidth={1} strokeDasharray="4 3" />
-          <text x={cutX} y={top - 32} fontSize={10} fill="#d62728" textAnchor="middle">
+          <line x1={cutX} x2={cutX} y1={top - 14} y2={top + n * rowH} stroke={colours.cutLine} strokeWidth={1} strokeDasharray="4 3" />
+          <text x={cutX} y={top - 32} fontSize={10} fill={colours.cutLine} textAnchor="middle">
             {cut.label}
           </text>
         </g>
       )}
       {showValues &&
         values.map((v, i) => (
-          <text key={i} x={v.x + 3} y={v.y - 3} fontSize={9} fill="#c0392b">
+          <text key={i} x={v.x + 3} y={v.y - 3} fontSize={9} fill={colours.values}>
             {v.v}
           </text>
         ))}
@@ -196,7 +207,7 @@ export const Dendrogram = forwardRef<SVGSVGElement, Props>(function Dendrogram(
         values
           .filter((v) => v.s !== undefined)
           .map((v, i) => (
-            <text key={i} x={v.x - 3} y={v.y + 10} fontSize={9} fill="#1f5fbf" textAnchor="end">
+            <text key={i} x={v.x - 3} y={v.y + 10} fontSize={9} fill={colours.support} textAnchor="end">
               {Math.round(v.s!)}
             </text>
           ))}
@@ -241,7 +252,7 @@ export const Dendrogram = forwardRef<SVGSVGElement, Props>(function Dendrogram(
                     x2={bandX + p * stripW}
                     y1={y + 4}
                     y2={y + rowH - 4}
-                    stroke="#1c2430"
+                    stroke={colours.bands}
                     strokeWidth={1.6}
                   />
                 ))}

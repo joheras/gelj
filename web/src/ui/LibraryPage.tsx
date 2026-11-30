@@ -1,8 +1,10 @@
-import { Fragment, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { isoDate } from '../core/expsearch';
 import { formatScore, hitsCsv, identify, summaryCsv, verdict, type Hit, type Identification, type IdentifySettings, type LibraryEntry } from '../core/identify';
 import { isBandBased, isCoefficient, SIMILARITY_METHODS } from '../core/similarity';
 import type { Experiment, Lab, Lane, NormalisedLane, SimilarityMethod } from '../core/types';
 import { deleteLibraryEntries, saveLibraryEntries } from '../storage/db';
+import { ExperimentPicker, type PickerExperiment } from './ExperimentPicker';
 import { downloadText, safeFilename } from './imageio';
 
 /** A sample lane of a complete experiment (marker lanes are never identified nor kept in the library). */
@@ -94,7 +96,6 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
   const types = useMemo(() => [...new Set(library.map((r) => r.type))].sort((a, b) => a.localeCompare(b)), [library]);
 
   const [selected, setSelected] = useState<Set<string>>(() => new Set((initialQueries ?? []).filter((k) => laneByKey.has(k))));
-  const [filter, setFilter] = useState('');
   const [hideLibrary, setHideLibrary] = useState(false);
   const [typeSource, setTypeSource] = useState<TypeSource>('custom');
   const [typeName, setTypeName] = useState('');
@@ -120,9 +121,30 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
       .split(/\s+/)
       .every((t) => hay.includes(t));
   };
-  const visible = lanes.filter((l) => (!hideLibrary || !libByKey.has(l.key)) && matchesFilter(l, filter));
-  const byExp = new Map<string, LaneEntry[]>();
-  for (const l of visible) byExp.set(l.exp.id, [...(byExp.get(l.exp.id) ?? []), l]);
+  const pickerExperiments = useMemo<PickerExperiment[]>(() => {
+    const byExp = new Map<string, LaneEntry[]>();
+    for (const l of lanes) byExp.set(l.exp.id, [...(byExp.get(l.exp.id) ?? []), l]);
+    const texts = (v: (string | undefined | null)[]) => v.filter((x): x is string => typeof x === 'string' && x !== '');
+    return [...byExp.values()].map((list) => {
+      const { exp, lab } = list[0];
+      return {
+        id: exp.id,
+        name: exp.name,
+        date: exp.updatedAt,
+        text: texts([lab?.name, lab?.city, lab?.country, exp.comments, isoDate(exp.createdAt)]),
+        subtitle: lab?.name,
+        lanes: list.map((l) => ({
+          key: l.key,
+          name: l.lane.name,
+          text: texts([l.lane.name, libByKey.get(l.key)?.type, ...Object.values(l.lane.meta)]),
+          detail: [l.lane.meta.strain, l.lane.meta.genus, l.lane.meta.species].filter(Boolean).join(' · '),
+          badges: libByKey.has(l.key) && <span className="badge ok">{libByKey.get(l.key)!.type}</span>,
+          bands: l.norm.mw.length,
+          hidden: hideLibrary && libByKey.has(l.key),
+        })),
+      };
+    });
+  }, [lanes, libByKey, hideLibrary]);
   const toggle = (keys: string[], on: boolean) =>
     setSelected((s) => {
       const n = new Set(s);
@@ -191,59 +213,22 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
         <div className="stack">
           <div className="card stack">
             <h3>1. Lanes</h3>
-            <input type="search" placeholder="Filter by name, strain, species, type, laboratory…" value={filter} onChange={(e) => setFilter(e.target.value)} />
-            <div className="row small">
-              <button onClick={() => toggle(visible.map((l) => l.key), true)}>Select visible</button>
-              <button onClick={() => setSelected(new Set())}>Clear</button>
-              <label className="check">
-                <input type="checkbox" checked={hideLibrary} onChange={(e) => setHideLibrary(e.target.checked)} />
-                Hide library lanes
-              </label>
-              <span className="spacer" />
-              <span className="muted">{selected.size} selected</span>
-            </div>
             {lanes.length === 0 ? (
               <div className="empty small">Complete the analysis of an experiment to build the library and identify its lanes.</div>
             ) : (
-              <div className="lane-picker">
-                <table className="grid small">
-                  <tbody>
-                    {[...byExp.entries()].map(([id, list]) => (
-                      <Fragment key={id}>
-                        <tr className="exp-row">
-                          <td style={{ width: 28 }}>
-                            <input
-                              type="checkbox"
-                              checked={list.every((l) => selected.has(l.key))}
-                              aria-label={`Select every lane of ${list[0].exp.name}`}
-                              onChange={(e) => toggle(list.map((x) => x.key), e.target.checked)}
-                            />
-                          </td>
-                          <td colSpan={3}>
-                            {list[0].exp.name}
-                            {list[0].lab && <span className="muted" style={{ fontWeight: 400 }}> · {list[0].lab.name}</span>}
-                          </td>
-                        </tr>
-                        {list.map((l) => (
-                          <tr key={l.key}>
-                            <td>
-                              <input type="checkbox" checked={selected.has(l.key)} aria-label={`Select ${l.lane.name}`} onChange={(ev) => toggle([l.key], ev.target.checked)} />
-                            </td>
-                            <td>
-                              {l.lane.name} {libByKey.has(l.key) && <span className="badge ok">{libByKey.get(l.key)!.type}</span>}
-                            </td>
-                            <td className="muted">{[l.lane.meta.strain, l.lane.meta.genus, l.lane.meta.species].filter(Boolean).join(' · ')}</td>
-                            <td className="muted" style={{ textAlign: 'right' }}>
-                              {l.norm.mw.length}b
-                            </td>
-                          </tr>
-                        ))}
-                      </Fragment>
-                    ))}
-                  </tbody>
-                </table>
-                {visible.length === 0 && <div className="empty small">No lanes match the filter.</div>}
-              </div>
+              <ExperimentPicker
+                experiments={pickerExperiments}
+                selected={selected}
+                onToggle={toggle}
+                onClear={() => setSelected(new Set())}
+                placeholder="Search experiments by name, laboratory, date, strain, species, type…"
+                options={
+                  <label className="check">
+                    <input type="checkbox" checked={hideLibrary} onChange={(e) => setHideLibrary(e.target.checked)} />
+                    Hide library lanes
+                  </label>
+                }
+              />
             )}
           </div>
           <div className="card stack">
