@@ -3,6 +3,7 @@
 // guessing, and conversion into lanes with molecular weights. Pure functions; the UI turns the result
 // into "band-table" experiments (lanes without a gel image).
 import { createImage } from './image';
+import { cleanFieldName, fieldNameError } from './lanefields';
 import type { GrayImage, LaneMeta } from './types';
 
 /**
@@ -41,6 +42,8 @@ export interface BandTableMapping {
   /** Column of the lane label (key / sample / isolate). */
   lane: number;
   meta: Partial<Record<MetaField, number>>;
+  /** Other columns imported as user-defined lane fields, named after their headers; absent = none. */
+  extra?: number[];
   /** Optional column marking marker/reference lanes (yes/true/1/x). */
   reference?: number;
   /** Band columns: one (long), one or more (wide) or every band-class column (matrix). */
@@ -53,6 +56,8 @@ export interface BandTableMapping {
 export interface ImportedLane {
   name: string;
   meta: LaneMeta;
+  /** Values of the user-defined fields (`BandTableMapping.extra`), by field name. */
+  extra: Record<string, string>;
   lab: string;
   isReference: boolean;
   /** Band values (molecular weights or positions, after scaling), sorted from the top of the gel. */
@@ -67,6 +72,8 @@ export interface ImportIssue {
 export interface BandTableResult {
   lanes: ImportedLane[];
   issues: ImportIssue[];
+  /** Names of the user-defined lane fields read (`BandTableMapping.extra`), in column order. */
+  fields: string[];
 }
 
 const DELIMITERS = ['\t', ';', ','];
@@ -287,7 +294,39 @@ export function guessMapping(t: ParsedTable, headerRow = guessHeaderRow(t)): Ban
   }
   // Values in kilobases ("Size (kb)", "Band 1 (kb)") are converted to base pairs.
   const scale = values === 'mw' && layout !== 'matrix' && bands.some((i) => /\bkb\b/i.test(headers[i] ?? '')) ? 1000 : 1;
-  return { layout, headerRow, lane, meta, reference, bands, values, scale };
+  const extra = extraColumnCandidates(t, { layout, headerRow, lane, meta, reference, bands });
+  return { layout, headerRow, lane, meta, reference, bands, values, scale, ...(extra.length ? { extra } : {}) };
+}
+
+/** Headers of columns that describe a band or a laboratory, never proposed as lane fields. */
+const NOT_LANE_FIELD = /^(city|town|band|band ?(no\.?|nr|number|index|#)|#|n|no\.?|position|positions|rf|intensity|height|area|volume|od|peak|width|quantity|amount|percent|%)$/;
+
+/** Name of the lane field a column would become ('' when its header cannot be one). */
+export function extraFieldName(headers: string[], col: number): string {
+  return cleanFieldName(headers[col] ?? '');
+}
+
+/**
+ * Unmapped columns proposed as user-defined lane fields: a usable, distinct header, not a band or laboratory
+ * column and, in one-row-per-band tables, not numeric (per-band values such as intensities).
+ */
+export function extraColumnCandidates(t: ParsedTable, m: Pick<BandTableMapping, 'layout' | 'headerRow' | 'lane' | 'meta' | 'reference' | 'bands'>): number[] {
+  const headers = t.rows[m.headerRow] ?? [];
+  const body = t.rows.slice(m.headerRow + 1);
+  const used = new Set([m.lane, m.reference, ...m.bands, ...Object.values(m.meta)].filter((i): i is number => i !== undefined));
+  const names: string[] = [];
+  const out: number[] = [];
+  headers.forEach((h, i) => {
+    if (used.has(i) || NOT_LANE_FIELD.test(norm(h)) || classHeaderValue(h) > 0) return;
+    const name = extraFieldName(headers, i);
+    if (fieldNameError(name, names)) return;
+    const cells = body.map((r) => r[i] ?? '').filter(Boolean);
+    if (cells.length === 0) return;
+    if (m.layout === 'long' && cells.filter((c) => !Number.isNaN(parseNumber(c))).length > cells.length / 2) return;
+    names.push(name);
+    out.push(i);
+  });
+  return out;
 }
 
 const TRUE = /^(1|y|yes|true|x|\+|ref|reference|marker)$/i;
@@ -316,7 +355,7 @@ export function readBandTable(t: ParsedTable, m: BandTableMapping): BandTableRes
 
   if (m.bands.length === 0) {
     issues.push({ level: 'error', message: 'Choose the column(s) that hold the bands.' });
-    return { lanes, issues };
+    return { lanes, issues, fields: [] };
   }
   if (m.bands.includes(m.lane)) issues.push({ level: 'error', message: 'The lane column cannot also be a band column.' });
 
@@ -326,6 +365,22 @@ export function readBandTable(t: ParsedTable, m: BandTableMapping): BandTableRes
     return meta;
   };
   const cell = (r: string[], i: number | undefined) => (i === undefined ? '' : (r[i] ?? ''));
+  // User-defined fields: columns with a usable, distinct header (others are ignored, with a warning).
+  const extraCols: [number, string][] = [];
+  const mapped = new Set([m.lane, m.reference, ...m.bands, ...Object.values(m.meta)]);
+  for (const i of m.extra ?? []) {
+    if (mapped.has(i)) continue;
+    const name = extraFieldName(headers, i);
+    const err = fieldNameError(name, extraCols.map(([, n]) => n));
+    if (err) issues.push({ level: 'warning', message: `Column "${headers[i] ?? ''}" is not imported as a lane field: ${err}` });
+    else extraCols.push([i, name]);
+  }
+  const fields = extraCols.map(([, n]) => n);
+  const extraOf = (r: string[]) => {
+    const extra: Record<string, string> = {};
+    for (const [i, name] of extraCols) if (cell(r, i)) extra[name] = cell(r, i);
+    return extra;
+  };
 
   const classValues = m.layout === 'matrix' ? m.bands.map((i) => classHeaderValue(headers[i] ?? '') * m.scale) : [];
   if (m.layout === 'matrix') {
@@ -350,7 +405,7 @@ export function readBandTable(t: ParsedTable, m: BandTableMapping): BandTableRes
       issues.push({ level: 'warning', message: `Line ${rowNo(i)}: lane "${name}" appears more than once; its bands were merged.` });
     }
     if (!lane) {
-      lane = { name, meta: metaOf(r), lab: cell(r, m.meta.lab), isReference: TRUE.test(cell(r, m.reference)), values: [] };
+      lane = { name, meta: metaOf(r), extra: extraOf(r), lab: cell(r, m.meta.lab), isReference: TRUE.test(cell(r, m.reference)), values: [] };
       byName.set(name, lane);
       lanes.push(lane);
     } else {
@@ -362,6 +417,13 @@ export function readBandTable(t: ParsedTable, m: BandTableMapping): BandTableRes
         else if (lane.meta[k] !== meta[k] && !conflicts.has(`${name}/${k}`)) {
           conflicts.add(`${name}/${k}`);
           issues.push({ level: 'warning', message: `Lane "${name}": several values for ${k} ("${lane.meta[k]}", "${meta[k]}"); the first one is kept.` });
+        }
+      }
+      for (const [k, v] of Object.entries(extraOf(r))) {
+        if (!lane.extra[k]) lane.extra[k] = v;
+        else if (lane.extra[k] !== v && !conflicts.has(`${name}/extra:${k}`)) {
+          conflicts.add(`${name}/extra:${k}`);
+          issues.push({ level: 'warning', message: `Lane "${name}": several values for ${k} ("${lane.extra[k]}", "${v}"); the first one is kept.` });
         }
       }
       if (!lane.lab) lane.lab = cell(r, m.meta.lab);
@@ -407,9 +469,9 @@ export function readBandTable(t: ParsedTable, m: BandTableMapping): BandTableRes
     // Keep the list readable: collapse the per-line warnings.
     const rest = issues.filter((x) => !x.message.endsWith('no lane label; row skipped.'));
     rest.push({ level: 'warning', message: `${skipped} rows had bands but no lane label and were skipped.` });
-    return { lanes, issues: rest };
+    return { lanes, issues: rest, fields };
   }
-  return { lanes, issues };
+  return { lanes, issues, fields };
 }
 
 /** Height (px) of the synthetic lanes drawn for imported band tables. */

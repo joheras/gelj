@@ -54,6 +54,8 @@ describe('band table layouts', () => {
     expect(t.rows[0][m.bands[0]]).toBe('molecular_weight');
     expect(t.rows[0][m.lane]).toBe('lane');
     expect(m.meta.country).toBe(8);
+    // City, the laboratory country, band number and (empty) position are not proposed as lane fields.
+    expect(m.extra).toBeUndefined();
     const r = readBandTable(t, m);
     expect(r.issues.filter((i) => i.level === 'error')).toEqual([]);
     expect(r.lanes).toHaveLength(6);
@@ -89,6 +91,33 @@ describe('band table layouts', () => {
     expect(r.lanes[0].values).toHaveLength(6);
     expect(r.lanes[0].values[0]).toBe(2600);
     expect(r.lanes[0].meta.strain).toBe('EC-101');
+  });
+
+  it('imports unmapped columns as user-defined lane fields', () => {
+    const text = [
+      'Isolate,Strain,Source,Date of isolation,Intensity,Size (bp),Genus',
+      'A,S1,Blood,2021-03-01,120,1200,E',
+      'A,,Blood,,80,800,',
+      'A,,Urine,,50,400,',
+      'B,S2,,2022,90,1000,E',
+      'B,,Wound,,40,500,',
+    ].join('\n');
+    const t = parseDelimited(text);
+    const m = guessMapping(t);
+    expect(m.layout).toBe('long');
+    // Per-band numeric columns (intensity) are left out.
+    expect(m.extra?.map((i) => t.rows[0][i])).toEqual(['Source', 'Date of isolation']);
+    const r = readBandTable(t, m);
+    expect(r.fields).toEqual(['Source', 'Date of isolation']);
+    expect(r.lanes[0].extra).toEqual({ Source: 'Blood', 'Date of isolation': '2021-03-01' });
+    expect(r.lanes[1].extra).toEqual({ Source: 'Wound', 'Date of isolation': '2022' });
+    expect(r.issues.some((i) => /several values for Source \("Blood", "Urine"\)/.test(i.message))).toBe(true);
+    // Unticked columns are ignored; mapped or unusable ones are skipped.
+    expect(readBandTable(t, { ...m, extra: undefined }).fields).toEqual([]);
+    const odd = parseDelimited('Lane,Size,Genus,,Genus\nA,100,E,x,F');
+    const oddResult = readBandTable(odd, { ...guessMapping(odd), extra: [2, 3, 4] });
+    expect(oddResult.fields).toEqual([]);
+    expect(oddResult.issues.filter((i) => /not imported as a lane field/.test(i.message))).toHaveLength(2);
   });
 
   it('gives the same similarities whatever the layout', () => {

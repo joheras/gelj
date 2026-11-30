@@ -143,14 +143,16 @@ const mw = (v: number) => (Number.isFinite(v) ? String(Number(v.toPrecision(4)))
 
 export interface IdentifiedLane<T> {
   name: string;
+  /** Metadata of the query, written after its name (one value per header given to the CSV functions). */
+  fields?: string[];
   lane: ComparableLane;
   result: Identification<T>;
 }
 
 /** CSV with the `top` closest hits of every query: one row per (query, hit), with the band pairing. */
-export function hitsCsv<T>(queries: IdentifiedLane<T>[], refName: (item: T) => string, top: number): string {
+export function hitsCsv<T>(queries: IdentifiedLane<T>[], refName: (item: T) => string, top: number, fieldHeaders: string[] = []): string {
   const rows = [
-    ['Query', 'Rank', 'Reference type', 'Reference lane', 'Similarity (%)', 'Distance', 'Passes cut-off', 'Matched bands', 'Query bands', 'Reference bands', 'Unmatched query bands', 'Unmatched reference bands']
+    ['Query', ...fieldHeaders, 'Rank', 'Reference type', 'Reference lane', 'Similarity (%)', 'Distance', 'Passes cut-off', 'Matched bands', 'Query bands', 'Reference bands', 'Unmatched query bands', 'Unmatched reference bands']
       .map(q)
       .join(','),
   ];
@@ -159,6 +161,7 @@ export function hitsCsv<T>(queries: IdentifiedLane<T>[], refName: (item: T) => s
       rows.push(
         [
           q(query.name),
+          ...fieldHeaders.map((_, c) => q(query.fields?.[c] ?? '')),
           k + 1,
           q(h.type),
           q(refName(h.item)),
@@ -178,9 +181,9 @@ export function hitsCsv<T>(queries: IdentifiedLane<T>[], refName: (item: T) => s
 }
 
 /** CSV with one row per query: the identified type, the closest hit and the closest hit of another type. */
-export function summaryCsv<T>(queries: IdentifiedLane<T>[], refName: (item: T) => string): string {
+export function summaryCsv<T>(queries: IdentifiedLane<T>[], refName: (item: T) => string, fieldHeaders: string[] = []): string {
   const rows = [
-    ['Query', 'Identified type', 'Best match', 'Best match type', 'Similarity (%)', 'Distance', 'Matched bands', 'Next other type', 'Next similarity (%)', 'Next distance', 'Hits passing cut-off']
+    ['Query', ...fieldHeaders, 'Identified type', 'Best match', 'Best match type', 'Similarity (%)', 'Distance', 'Matched bands', 'Next other type', 'Next similarity (%)', 'Next distance', 'Hits passing cut-off']
       .map(q)
       .join(','),
   ];
@@ -190,6 +193,7 @@ export function summaryCsv<T>(queries: IdentifiedLane<T>[], refName: (item: T) =
     rows.push(
       [
         q(query.name),
+        ...fieldHeaders.map((_, c) => q(query.fields?.[c] ?? '')),
         q(v.type ?? ''),
         q(v.best ? refName(v.best.item) : ''),
         q(v.best?.type ?? ''),

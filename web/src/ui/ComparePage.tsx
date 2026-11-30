@@ -3,6 +3,7 @@ import { bandMatrixCsv, bandMatrixNexus, matchBands, type BandMatching } from '.
 import { Bootstrap, bootstrapData } from '../core/bootstrap';
 import { cluster, copheneticCorrelation, leafOrder, LINKAGES, toNewick, type ClusterNode } from '../core/cluster';
 import { rotate90 } from '../core/image';
+import { extraFieldsOf, extraKey, extraName, extraValue, laneSearchText } from '../core/lanefields';
 import { distanceMatrix, isBandBased, isCoefficient, mwTolerance, SIMILARITY_METHODS } from '../core/similarity';
 import type { Comparison, Experiment, Lab, Lane, Linkage, Marker, NormalisedLane, OutputMode, SimilarityMethod } from '../core/types';
 import { uid } from '../core/uid';
@@ -20,7 +21,7 @@ import { OptimisePanel } from './OptimisePanel';
 
 type Field = Comparison['fields'][number];
 
-const FIELDS: [Field, string][] = [
+const BASE_FIELDS: [Field, string][] = [
   ['lane', 'Lane'],
   ['experiment', 'Experiment'],
   ['lab', 'Laboratory'],
@@ -74,7 +75,9 @@ function fieldValue(e: Entry, f: Field): string {
   if (f === 'lane') return e.lane.name;
   if (f === 'experiment') return e.exp.name;
   if (f === 'lab') return e.lab?.name ?? '';
-  return e.lane.meta[f];
+  const extra = extraName(f);
+  if (extra !== null) return extraValue(e.lane, extra);
+  return e.lane.meta[f as keyof Lane['meta']];
 }
 
 const rotatedCache = new Map<string, string>();
@@ -113,6 +116,8 @@ export function ComparePage({
     }
     return out;
   }, [complete, labs]);
+  // Label fields: the built-in ones, then the user-defined lane fields of every experiment.
+  const FIELDS = useMemo(() => [...BASE_FIELDS, ...extraFieldsOf(complete).map((f): [Field, string] => [extraKey(f), f])], [complete]);
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showRefs, setShowRefs] = useState(false);
@@ -166,7 +171,7 @@ export function ComparePage({
         lanes: list.map((e) => ({
           key: e.key,
           name: e.lane.name,
-          text: texts([e.lane.name, ...Object.values(e.lane.meta)]),
+          text: texts([e.lane.name, laneSearchText(e.lane)]),
           detail: [e.lane.meta.strain, e.lane.meta.genus, e.lane.meta.species].filter(Boolean).join(' · '),
           badges: e.lane.isReference && <span className="badge ref">ref</span>,
           bands: e.norm.mw.length,
@@ -225,7 +230,7 @@ export function ComparePage({
         image: images[i],
         positions: e.norm.positions.map((p) => p / e.norm.height),
       }));
-      const headers = flds.map((f) => FIELDS.find(([k]) => k === f)?.[1] ?? f);
+      const headers = flds.map((f) => FIELDS.find(([k]) => k === f)?.[1] ?? extraName(f) ?? f);
       const tolText = isBandBased(sim) ? ` (tol. ${tol}%${opt > 0 ? `, opt. ${opt}%` : ''})` : '';
       bootToken.current++;
       setSupport(null);

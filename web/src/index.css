@@ -1368,3 +1368,23 @@ body.report-open #root {
   border: 1px solid var(--border);
   border-radius: 6px;
 }
+
+/* User-defined lane fields */
+.lane-meta-editor th.extra-field {
+  color: var(--accent);
+}
+
+.lane-meta-editor button.field-tool {
+  font-size: 0.8rem;
+  color: var(--muted);
+  padding: 0 2px;
+}
+
+.lane-meta-editor button.field-tool:hover:not(:disabled) {
+  color: var(--accent);
+  background: none;
+}
+
+.lane-meta-editor button.field-tool.danger:hover:not(:disabled) {
+  color: var(--danger);
+}
