@@ -49,6 +49,12 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
   gel lanes using band-based coefficients. See
   [docs/migration-from-gelcompar.md](docs/migration-from-gelcompar.md) and the samples in
   `public/samples/`.
+- **Import from the desktop GelJ**: experiments exported with *Export experiment* (.zip), backups made with
+  *Backups › Create backup* (.zip) or the GelJ folder are read in the browser (ZIP reader in `src/core/zip.ts`,
+  formats in `src/core/desktop.ts`), previewed and imported with their lanes, lane details, bands, molecular
+  weights, reference lanes, markers, laboratories and, from new backups, studies and comparisons. Lanes are
+  normalised again by GelJ Web when the reference lanes and the marker allow it. See
+  [docs/desktop-import.md](docs/desktop-import.md) and the samples `public/samples/gelj-desktop-*.zip`.
 - **Printable analysis reports** (print or save as PDF from the browser, A4 or US Letter, readable in black
   and white) for lab records and methods sections:
   - *Experiment report*: experiment, laboratory and dates, original and processed image, preprocessing
