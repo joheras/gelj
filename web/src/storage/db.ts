@@ -210,3 +210,27 @@ export async function importBackup(data: unknown): Promise<{ experiments: number
     library: b.library.length,
   };
 }
+
+type StoreName = 'experiments' | 'markers' | 'comparisons' | 'labs' | 'library';
+
+/** Raw access for the Google Drive sync (src/drive): records are stored as given (updatedAt is not changed). */
+export const syncStore = {
+  async list(store: StoreName): Promise<GelJDB[StoreName]['value'][]> {
+    return (await db()).getAll(store);
+  },
+  async get(store: StoreName, id: string): Promise<GelJDB[StoreName]['value'] | undefined> {
+    return (await db()).get(store, id);
+  },
+  async put(store: StoreName, records: GelJDB[StoreName]['value'][]): Promise<void> {
+    const tx = (await db()).transaction(store, 'readwrite');
+    for (const r of records) await tx.store.put(r as never);
+    await tx.done;
+    changed();
+  },
+  async remove(store: StoreName, ids: string[]): Promise<void> {
+    const tx = (await db()).transaction(store, 'readwrite');
+    for (const id of ids) await tx.store.delete(id);
+    await tx.done;
+    changed();
+  },
+};

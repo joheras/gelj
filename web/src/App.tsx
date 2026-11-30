@@ -4,6 +4,7 @@ import type { Experiment, Lab, Marker } from './core/types';
 import { getDefaultLabId, listExperiments, listLabs, listLibrary, listMarkers, onChange } from './storage/db';
 import { AppStatus } from './ui/AppStatus';
 import { ComparePage } from './ui/ComparePage';
+import { DriveButton } from './ui/DrivePanel';
 import { workFromExperiment, type WorkState } from './ui/experimentio';
 import { ExperimentsPage } from './ui/ExperimentsPage';
 import { ExperimentView } from './ui/ExperimentView';
@@ -141,6 +142,9 @@ export default function App() {
           ))}
         </nav>
         <AppStatus />
+        <div className="drive-status">
+          <DriveButton notify={setToast} />
+        </div>
       </header>
       {loadingExp && <div className="toast">Loading experiment…</div>}
       {toast && <div className="toast">{toast}</div>}
@@ -201,6 +205,22 @@ export default function App() {
       {route.page === 'markers' && <MarkersPage markers={markers} experiments={experiments} />}
       {route.page === 'labs' && <LabsPage labs={labs} experiments={experiments} defaultLabId={defaultLabId} />}
       {route.page === 'help' && <HelpPage />}
+      {route.page !== 'wizard' && (
+        <footer className="app-footer small muted">
+          GelJ Web — free, open-source software ·{' '}
+          <a href="./privacy.html" target="_blank" rel="noreferrer">
+            Privacy
+          </a>{' '}
+          ·{' '}
+          <a href="./terms.html" target="_blank" rel="noreferrer">
+            Terms of use
+          </a>{' '}
+          ·{' '}
+          <a href="https://github.com/joheras/gelj" target="_blank" rel="noreferrer">
+            Source code
+          </a>
+        </footer>
+      )}
     </div>
   );
 }

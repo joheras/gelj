@@ -1132,3 +1132,53 @@ body.report-open #root {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* Google Drive sync and sharing (src/drive, src/ui/DrivePanel.tsx) */
+.drive-status {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+}
+
+.drive-status:empty {
+  display: none;
+}
+
+.app-status:not(:empty) + .drive-status {
+  margin-left: -16px;
+}
+
+.drive-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+
+.drive-button.ok svg {
+  color: var(--ok, #1a7f37);
+}
+
+.drive-button.warn {
+  border-color: var(--warn, #b54708);
+}
+
+.app-footer {
+  margin-top: auto;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  text-align: center;
+}
+
+@media (max-width: 600px) {
+  .drive-label {
+    display: none;
+  }
+}
+
+@media print {
+  .app-footer {
+    display: none;
+  }
+}
