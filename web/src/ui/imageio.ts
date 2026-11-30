@@ -116,7 +116,7 @@ export async function dataURLToGray(url: string): Promise<GrayImage> {
   return img;
 }
 
-function decodeTiff(buf: ArrayBuffer): GrayImage {
+export function decodeTiff(buf: ArrayBuffer): GrayImage {
   const ifds = UTIF.decode(buf);
   if (ifds.length === 0) throw new Error('Empty TIFF file');
   const ifd = ifds[0];

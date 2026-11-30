@@ -163,6 +163,27 @@ export function HelpPage() {
           </p>
         </div>
         <div className="card">
+          <h3>Coming from the desktop GelJ</h3>
+          <p>
+            Use <i>Import from GelJ desktop</i> on the Experiments page. It reads the ZIP files made by the desktop's <i>Export experiment</i>{' '}
+            and <i>Backups › Create backup</i>, or the GelJ folder itself (choose the folder that holds <code>GelJDBImages</code> and{' '}
+            <code>standardfiles</code>). The preview lists every experiment with its lanes, reference lanes, marker and laboratory; experiments
+            imported before are unselected.
+          </p>
+          <p style={{ margin: 0 }}>
+            Lanes keep their details (genus, species, strain, country, MLST, comments; extra fields go to the comments), bands and molecular
+            weights. When the reference lanes and the marker are known, the lanes are normalised again by GelJ Web and the preview shows how
+            close the new molecular weights are to the desktop's. Desktop markers become user markers, labs become laboratories, and backups
+            made by an up-to-date desktop also bring study names and comparisons. Unfinished experiments cannot be imported (they are
+            serialised Java objects). Backups of older desktop versions do not include the database tables, so names and lane details are
+            missing and reference lanes are recognised from their molecular weights; see the{' '}
+            <a href="https://github.com/joheras/gelj/blob/main/web/docs/desktop-import.md" target="_blank" rel="noreferrer">
+              format notes
+            </a>
+            .
+          </p>
+        </div>
+        <div className="card">
           <h3>Analysis reports</h3>
           <p>
             <i>Report</i> on an experiment page, and on the Compare page once a comparison has been computed, opens a printable report for lab

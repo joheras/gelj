@@ -44,8 +44,60 @@ public class BackupQueries {
 //        getAllFiles(standarddirectoryToZip, fileList);
 //        
         
+        // Plain CSV copies of the tables, so that the backup can be read where the Derby
+        // database cannot (GelJ Web imports them; restoring a backup ignores them).
+        List<File> tables = exporttablesascsv();
+        fileList.addAll(tables);
+
         writeZipFile(fileList);
 
+        for (File f : tables) {
+            f.delete();
+        }
+        new File(System.getProperty("user.dir") + "/" + CSV_EXPORT_DIR).delete();
+
+    }
+
+    /** Folder (inside the backup) with one CSV file per table of the database. */
+    public static final String CSV_EXPORT_DIR = "geljdb-csv";
+
+    private static final String[] CSV_EXPORT_TABLES = {"LAB", "USER0", "STUDY", "MARKER", "EXPERIMENT",
+        "LANE", "LANEADDEDINFO", "COMPARISON", "COMPARISONLANE", "UNFINISHEDEXPERIMENT"};
+
+    /**
+     * Exports every table with SYSCS_EXPORT_TABLE (comma-separated, strings between double quotes,
+     * UTF-8, no header; columns in the order of the CREATE TABLE statements). Failures are only
+     * logged: the backup is still written without the CSV files.
+     */
+    public static List<File> exporttablesascsv() {
+        List<File> files = new ArrayList<File>();
+        File dir = new File(System.getProperty("user.dir") + "/" + CSV_EXPORT_DIR);
+        dir.mkdir();
+        java.sql.Connection con = null;
+        try {
+            con = Connection.establishconnection();
+            for (String table : CSV_EXPORT_TABLES) {
+                File f = new File(dir, table + ".csv");
+                f.delete();
+                java.sql.PreparedStatement ps = con.prepareStatement("CALL SYSCS_UTIL.SYSCS_EXPORT_TABLE (null, ?, ?, null, null, 'UTF-8')");
+                ps.setString(1, table);
+                ps.setString(2, f.getPath());
+                ps.execute();
+                ps.close();
+                files.add(f);
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        } finally {
+            if (con != null) {
+                try {
+                    con.close();
+                } catch (SQLException e) {
+                    e.printStackTrace();
+                }
+            }
+        }
+        return files;
     }
 
     public static void restorebackup() throws IOException {
