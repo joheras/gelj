@@ -16,10 +16,12 @@ interface Props {
   onPointer?: (kind: PointerKind, p: Point, e: React.PointerEvent | React.MouseEvent, scale: number) => void;
   cursor?: string;
   zoom: number;
+  /** HTML/SVG drawn over the image, positioned in CSS pixels (image coordinates × `scale`). */
+  overlay?: (scale: number) => React.ReactNode;
 }
 
 /** Scrollable canvas that shows a greyscale image scaled to fit, plus interactive overlays. */
-export function GelCanvas({ image, draw, onPointer, cursor, zoom }: Props) {
+export function GelCanvas({ image, draw, onPointer, cursor, zoom, overlay }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [hostSize, setHostSize] = useState({ w: 800, h: 600 });
@@ -60,21 +62,24 @@ export function GelCanvas({ image, draw, onPointer, cursor, zoom }: Props) {
 
   return (
     <div className="canvas-host" ref={hostRef}>
-      <canvas
-        ref={canvasRef}
-        style={{ width: cssW, height: cssH, cursor }}
-        role="img"
-        aria-label={`Gel image, ${image.width}×${image.height} pixels`}
-        onPointerDown={(e) => {
-          (e.target as HTMLCanvasElement).setPointerCapture(e.pointerId);
-          onPointer?.('down', toImage(e), e, scale);
-        }}
-        onPointerMove={(e) => onPointer?.('move', toImage(e), e, scale)}
-        onPointerUp={(e) => onPointer?.('up', toImage(e), e, scale)}
-        // A cancelled pointer (touch gesture, lost capture) ends the drag like a release.
-        onPointerCancel={(e) => onPointer?.('up', toImage(e), e, scale)}
-        onDoubleClick={(e) => onPointer?.('double', toImage(e), e, scale)}
-      />
+      <div className="canvas-stack" style={{ width: cssW, height: cssH }}>
+        <canvas
+          ref={canvasRef}
+          style={{ width: cssW, height: cssH, cursor }}
+          role="img"
+          aria-label={`Gel image, ${image.width}×${image.height} pixels`}
+          onPointerDown={(e) => {
+            (e.target as HTMLCanvasElement).setPointerCapture(e.pointerId);
+            onPointer?.('down', toImage(e), e, scale);
+          }}
+          onPointerMove={(e) => onPointer?.('move', toImage(e), e, scale)}
+          onPointerUp={(e) => onPointer?.('up', toImage(e), e, scale)}
+          // A cancelled pointer (touch gesture, lost capture) ends the drag like a release.
+          onPointerCancel={(e) => onPointer?.('up', toImage(e), e, scale)}
+          onDoubleClick={(e) => onPointer?.('double', toImage(e), e, scale)}
+        />
+        {overlay?.(scale)}
+      </div>
     </div>
   );
 }

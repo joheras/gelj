@@ -558,10 +558,84 @@ table.grid td input[type='text'] {
   min-height: 0;
 }
 
+.canvas-stack {
+  position: relative;
+  margin: 12px auto;
+}
+
 .canvas-host canvas {
   display: block;
-  margin: 12px auto;
   touch-action: none;
+}
+
+/* Vertical lane profile drawn next to the selected lane (LaneProfileStrip). */
+.profile-strip {
+  position: absolute;
+  z-index: 1;
+}
+
+.profile-strip svg {
+  display: block;
+  overflow: visible;
+  touch-action: none;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px var(--border), 0 2px 8px rgb(0 0 0 / 25%);
+}
+
+.profile-strip-title {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: 100%;
+  z-index: 1;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 1px 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.profile-strip-bg {
+  fill: var(--surface);
+  opacity: 0.96;
+}
+
+.profile-strip-above {
+  fill: var(--danger);
+  opacity: 0.05;
+}
+
+.profile-strip-threshold {
+  stroke: var(--danger);
+  stroke-dasharray: 4 3;
+}
+
+.profile-strip-curve {
+  stroke: var(--text);
+  stroke-width: 1.3;
+}
+
+.profile-strip-peak {
+  fill: var(--muted);
+  opacity: 0.6;
+}
+
+.profile-strip-hover {
+  stroke: var(--accent);
+  stroke-dasharray: 2 2;
+  pointer-events: none;
+}
+
+.profile-strip-range {
+  fill: var(--accent);
+  opacity: 0.18;
+}
+
+.profile-strip-label {
+  fill: var(--danger);
 }
 
 .slider-row {
@@ -1131,4 +1205,23 @@ body.report-open #root {
   .report-bands {
     grid-template-columns: repeat(2, 1fr);
   }
+}
+
+.band-copy summary {
+  cursor: pointer;
+}
+
+.band-copy > .stack {
+  margin-top: 8px;
+}
+
+.band-copy-targets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 2px 8px;
+  max-height: 140px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
 }

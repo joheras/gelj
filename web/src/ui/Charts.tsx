@@ -2,47 +2,6 @@ import type { FitResult } from '../core/curvefit';
 
 const W = 320;
 
-/** Lane intensity profile with the detection threshold and the bands. */
-export function ProfileChart({
-  profile,
-  threshold,
-  bands,
-  colour,
-}: {
-  profile: number[];
-  threshold?: number;
-  bands: number[];
-  colour: string;
-}) {
-  const H = 130;
-  const n = Math.max(1, profile.length - 1);
-  const x = (i: number) => (i / n) * W;
-  const y = (v: number) => H - (v / 255) * (H - 8) - 4;
-  const path = profile.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
-  return (
-    <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Lane intensity profile">
-      {bands.map((b, i) => (
-        <line key={i} x1={x(b)} x2={x(b)} y1={0} y2={H} stroke={colour} strokeWidth={1.5} opacity={0.7} />
-      ))}
-      <path d={path} fill="none" stroke="currentColor" strokeWidth={1.2} />
-      {threshold !== undefined && (
-        <>
-          <line x1={0} x2={W} y1={y(threshold)} y2={y(threshold)} stroke="#d33" strokeDasharray="4 3" />
-          <text x={W - 4} y={y(threshold) - 3} textAnchor="end" fontSize={10} fill="#d33">
-            threshold {threshold}
-          </text>
-        </>
-      )}
-      <text x={4} y={12} fontSize={10} fill="currentColor" opacity={0.6}>
-        top
-      </text>
-      <text x={W - 4} y={H - 4} textAnchor="end" fontSize={10} fill="currentColor" opacity={0.6}>
-        bottom
-      </text>
-    </svg>
-  );
-}
-
 /** Marker calibration: band position vs molecular weight with the fitted model. */
 export function CurveChart({ x, y, fit }: { x: number[]; y: number[]; fit: FitResult | null }) {
   const H = 200;
