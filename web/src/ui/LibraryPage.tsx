@@ -1,8 +1,11 @@
-import { Fragment, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { isoDate } from '../core/expsearch';
 import { formatScore, hitsCsv, identify, summaryCsv, verdict, type Hit, type Identification, type IdentifySettings, type LibraryEntry } from '../core/identify';
+import { extraFieldsOf, extraKey, extraName, extraValue, laneSearchText, metadataColumns } from '../core/lanefields';
 import { isBandBased, isCoefficient, SIMILARITY_METHODS } from '../core/similarity';
 import type { Experiment, Lab, Lane, NormalisedLane, SimilarityMethod } from '../core/types';
 import { deleteLibraryEntries, saveLibraryEntries } from '../storage/db';
+import { ExperimentPicker, type PickerExperiment } from './ExperimentPicker';
 import { downloadText, safeFilename } from './imageio';
 
 /** A sample lane of a complete experiment (marker lanes are never identified nor kept in the library). */
@@ -25,7 +28,8 @@ interface Run {
   queries: { lane: LaneEntry; result: Identification<Ref> }[];
 }
 
-type TypeSource = 'custom' | 'genus+species' | 'species' | 'mlst' | 'strain';
+/** Built-in sources, or `extra:<field>` for a user-defined lane field. */
+type TypeSource = 'custom' | 'genus+species' | 'species' | 'mlst' | 'strain' | `extra:${string}`;
 
 const TYPE_SOURCES: [TypeSource, string][] = [
   ['custom', 'Type name below'],
@@ -41,8 +45,10 @@ function typeFromMeta(l: Lane, source: TypeSource, custom: string): string {
       return custom.trim();
     case 'genus+species':
       return [l.meta.genus, l.meta.species].map((s) => s.trim()).filter(Boolean).join(' ');
-    default:
-      return l.meta[source].trim();
+    default: {
+      const extra = extraName(source);
+      return (extra !== null ? extraValue(l, extra) : l.meta[source as keyof Lane['meta']]).trim();
+    }
   }
 }
 
@@ -92,9 +98,13 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
     [library, laneByKey],
   );
   const types = useMemo(() => [...new Set(library.map((r) => r.type))].sort((a, b) => a.localeCompare(b)), [library]);
+  const extraFields = useMemo(() => extraFieldsOf(experiments.filter((e) => e.status === 'complete')), [experiments]);
+  const typeSources = useMemo(
+    () => [...TYPE_SOURCES, ...extraFields.map((f): [TypeSource, string] => [extraKey(f), `${f} of each lane`])],
+    [extraFields],
+  );
 
   const [selected, setSelected] = useState<Set<string>>(() => new Set((initialQueries ?? []).filter((k) => laneByKey.has(k))));
-  const [filter, setFilter] = useState('');
   const [hideLibrary, setHideLibrary] = useState(false);
   const [typeSource, setTypeSource] = useState<TypeSource>('custom');
   const [typeName, setTypeName] = useState('');
@@ -114,15 +124,36 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
 
   const matchesFilter = (l: LaneEntry, f: string) => {
     if (!f.trim()) return true;
-    const hay = [l.exp.name, l.lane.name, l.lab?.name, l.lab?.country, libByKey.get(l.key)?.type, ...Object.values(l.lane.meta)].join(' ').toLowerCase();
+    const hay = [l.exp.name, l.lane.name, l.lab?.name, l.lab?.country, libByKey.get(l.key)?.type, laneSearchText(l.lane)].join(' ').toLowerCase();
     return f
       .toLowerCase()
       .split(/\s+/)
       .every((t) => hay.includes(t));
   };
-  const visible = lanes.filter((l) => (!hideLibrary || !libByKey.has(l.key)) && matchesFilter(l, filter));
-  const byExp = new Map<string, LaneEntry[]>();
-  for (const l of visible) byExp.set(l.exp.id, [...(byExp.get(l.exp.id) ?? []), l]);
+  const pickerExperiments = useMemo<PickerExperiment[]>(() => {
+    const byExp = new Map<string, LaneEntry[]>();
+    for (const l of lanes) byExp.set(l.exp.id, [...(byExp.get(l.exp.id) ?? []), l]);
+    const texts = (v: (string | undefined | null)[]) => v.filter((x): x is string => typeof x === 'string' && x !== '');
+    return [...byExp.values()].map((list) => {
+      const { exp, lab } = list[0];
+      return {
+        id: exp.id,
+        name: exp.name,
+        date: exp.updatedAt,
+        text: texts([lab?.name, lab?.city, lab?.country, exp.comments, isoDate(exp.createdAt)]),
+        subtitle: lab?.name,
+        lanes: list.map((l) => ({
+          key: l.key,
+          name: l.lane.name,
+          text: texts([l.lane.name, libByKey.get(l.key)?.type, ...Object.values(l.lane.meta)]),
+          detail: [l.lane.meta.strain, l.lane.meta.genus, l.lane.meta.species].filter(Boolean).join(' · '),
+          badges: libByKey.has(l.key) && <span className="badge ok">{libByKey.get(l.key)!.type}</span>,
+          bands: l.norm.mw.length,
+          hidden: hideLibrary && libByKey.has(l.key),
+        })),
+      };
+    });
+  }, [lanes, libByKey, hideLibrary]);
   const toggle = (keys: string[], on: boolean) =>
     setSelected((s) => {
       const n = new Set(s);
@@ -191,59 +222,22 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
         <div className="stack">
           <div className="card stack">
             <h3>1. Lanes</h3>
-            <input type="search" placeholder="Filter by name, strain, species, type, laboratory…" value={filter} onChange={(e) => setFilter(e.target.value)} />
-            <div className="row small">
-              <button onClick={() => toggle(visible.map((l) => l.key), true)}>Select visible</button>
-              <button onClick={() => setSelected(new Set())}>Clear</button>
-              <label className="check">
-                <input type="checkbox" checked={hideLibrary} onChange={(e) => setHideLibrary(e.target.checked)} />
-                Hide library lanes
-              </label>
-              <span className="spacer" />
-              <span className="muted">{selected.size} selected</span>
-            </div>
             {lanes.length === 0 ? (
               <div className="empty small">Complete the analysis of an experiment to build the library and identify its lanes.</div>
             ) : (
-              <div className="lane-picker">
-                <table className="grid small">
-                  <tbody>
-                    {[...byExp.entries()].map(([id, list]) => (
-                      <Fragment key={id}>
-                        <tr className="exp-row">
-                          <td style={{ width: 28 }}>
-                            <input
-                              type="checkbox"
-                              checked={list.every((l) => selected.has(l.key))}
-                              aria-label={`Select every lane of ${list[0].exp.name}`}
-                              onChange={(e) => toggle(list.map((x) => x.key), e.target.checked)}
-                            />
-                          </td>
-                          <td colSpan={3}>
-                            {list[0].exp.name}
-                            {list[0].lab && <span className="muted" style={{ fontWeight: 400 }}> · {list[0].lab.name}</span>}
-                          </td>
-                        </tr>
-                        {list.map((l) => (
-                          <tr key={l.key}>
-                            <td>
-                              <input type="checkbox" checked={selected.has(l.key)} aria-label={`Select ${l.lane.name}`} onChange={(ev) => toggle([l.key], ev.target.checked)} />
-                            </td>
-                            <td>
-                              {l.lane.name} {libByKey.has(l.key) && <span className="badge ok">{libByKey.get(l.key)!.type}</span>}
-                            </td>
-                            <td className="muted">{[l.lane.meta.strain, l.lane.meta.genus, l.lane.meta.species].filter(Boolean).join(' · ')}</td>
-                            <td className="muted" style={{ textAlign: 'right' }}>
-                              {l.norm.mw.length}b
-                            </td>
-                          </tr>
-                        ))}
-                      </Fragment>
-                    ))}
-                  </tbody>
-                </table>
-                {visible.length === 0 && <div className="empty small">No lanes match the filter.</div>}
-              </div>
+              <ExperimentPicker
+                experiments={pickerExperiments}
+                selected={selected}
+                onToggle={toggle}
+                onClear={() => setSelected(new Set())}
+                placeholder="Search experiments by name, laboratory, date, strain, species, type…"
+                options={
+                  <label className="check">
+                    <input type="checkbox" checked={hideLibrary} onChange={(e) => setHideLibrary(e.target.checked)} />
+                    Hide library lanes
+                  </label>
+                }
+              />
             )}
           </div>
           <div className="card stack">
@@ -251,7 +245,7 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
             <label className="field">
               <span>Type of each reference</span>
               <select value={typeSource} onChange={(e) => setTypeSource(e.target.value as TypeSource)}>
-                {TYPE_SOURCES.map(([k, l]) => (
+                {typeSources.map(([k, l]) => (
                   <option key={k} value={k}>
                     {l}
                   </option>
@@ -416,7 +410,7 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
           ) : !run ? (
             <div className="empty">Select lanes on the left and press Identify to rank the closest reference lanes.</div>
           ) : (
-            <Results run={run} top={top} current={Math.min(current, run.queries.length - 1)} onSelect={setCurrent} />
+            <Results run={run} extraFields={extraFields} top={top} current={Math.min(current, run.queries.length - 1)} onSelect={setCurrent} />
           )}
         </div>
       </div>
@@ -424,13 +418,32 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
   );
 }
 
-function Results({ run, top, current, onSelect }: { run: Run; top: number; current: number; onSelect: (i: number) => void }) {
+function Results({
+  run,
+  extraFields,
+  top,
+  current,
+  onSelect,
+}: {
+  run: Run;
+  /** User-defined lane fields, written with the fixed metadata in the CSV exports. */
+  extraFields: string[];
+  top: number;
+  current: number;
+  onSelect: (i: number) => void;
+}) {
   const { settings } = run;
   const coefficient = isCoefficient(settings.similarity);
   const bandBased = isBandBased(settings.similarity);
   const q = run.queries[current];
   const base = safeFilename(`identification-${settings.similarity}`);
-  const queries = run.queries.map((x) => ({ name: x.lane.name, lane: { mw: x.lane.norm.mw, profile: x.lane.norm.profile }, result: x.result }));
+  const meta = metadataColumns(extraFields);
+  const queries = run.queries.map((x) => ({
+    name: x.lane.name,
+    fields: meta.values(x.lane.lane),
+    lane: { mw: x.lane.norm.mw, profile: x.lane.norm.profile },
+    result: x.result,
+  }));
   const refName = (r: Ref) => r.lane.name;
   const cutText =
     settings.cutoff === null ? 'no cut-off' : coefficient ? `cut-off ${settings.cutoff}%` : `cut-off distance ${settings.cutoff}`;
@@ -443,8 +456,8 @@ function Results({ run, top, current, onSelect }: { run: Run; top: number; curre
           {bandBased && ` · tolerance ${settings.tolerance}% (±${q.result.tolerance.toPrecision(3)})`} · {cutText}
         </span>
         <span className="spacer" />
-        <button onClick={() => downloadText(`${base}-summary.csv`, summaryCsv(queries, refName), 'text/csv')}>Summary CSV</button>
-        <button onClick={() => downloadText(`${base}-matches.csv`, hitsCsv(queries, refName, top), 'text/csv')} title={`The ${top} closest references of every lane`}>
+        <button onClick={() => downloadText(`${base}-summary.csv`, summaryCsv(queries, refName, meta.headers), 'text/csv')}>Summary CSV</button>
+        <button onClick={() => downloadText(`${base}-matches.csv`, hitsCsv(queries, refName, top, meta.headers), 'text/csv')} title={`The ${top} closest references of every lane`}>
           Matches CSV
         </button>
       </div>

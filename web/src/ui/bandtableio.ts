@@ -9,6 +9,8 @@ export interface BandTableImportOptions {
   /** Laboratory of lanes without a laboratory column (or with an empty one). */
   labId: string | null;
   labs: Lab[];
+  /** User-defined lane fields read from the table (`BandTableResult.fields`). */
+  fields?: string[];
 }
 
 /**
@@ -58,6 +60,7 @@ export async function experimentsFromBandTable(lanes: ImportedLane[], o: BandTab
         threshold: 0,
         bands: positions,
         meta: l.meta,
+        ...(Object.keys(l.extra).length ? { extra: l.extra } : {}),
       });
       normalised.push({
         laneId: id,
@@ -89,6 +92,7 @@ export async function experimentsFromBandTable(lanes: ImportedLane[], o: BandTab
       bandColour: '#2f7dff',
       labId,
       bandTable: o.source,
+      ...(o.fields?.length ? { laneFields: o.fields } : {}),
     });
   }
   return { experiments, newLabs };

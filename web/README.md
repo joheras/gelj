@@ -16,14 +16,26 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
      positions are interpolated across the gel and every lane is warped onto the marker reference with a
      cubic spline.
   4. Band detection (global and per-lane threshold) and manual band picking.
+  - In the band steps the **profile of the selected lane is drawn vertically beside it** on the gel, at the
+    height of its bands, with the threshold and the bands. In the picking steps (3.2 and 4.3) it is an
+    editor linked to the lane: click to add a band at the nearest peak (Alt for the exact position), drag
+    bands to move them, drag over an area to select bands; changes on either side show on both and share
+    undo/redo.
+  - **Copy bands between lanes**: select several bands (Shift/Ctrl-click, Shift-drag, Ctrl+A) and copy
+    them, or all the bands of the lane, to other lanes of the same group (side panel, or Ctrl+C / Ctrl+V),
+    at the same relative position (or image row), optionally snapped to the target lane's peaks.
 - Drafts can be saved and resumed; completed experiments can be re-edited.
-- **Comparison** of lanes from any experiments: Dice, Jaccard, band difference, Jeffrey's X and Ochiai
+- **Comparison** of lanes from any experiments, chosen with a searchable experiment selector (name, laboratory, date or lane
+  metadata; keyboard accessible, suited to hundreds of experiments) and a compact per-experiment summary of the selection: Dice, Jaccard, band difference, Jeffrey's X and Ochiai
   (with a tolerance) or Pearson, cosine, Euclidean and Manhattan on densitometric curves; UPGMA, UPGMC,
   single, complete, mean and Ward linkage. Output: dendrogram (+ normalised lane images + band diagram +
   metadata), similarity matrix, cophenetic correlation. Exports: SVG, PNG, Newick, CSV.
   - **Cut-off**: cut the dendrogram at a similarity (or distance) level to define clusters (e.g. PFGE
     pulsotypes); clusters are coloured, listed in a *Cluster* column, exported as CSV and saved with the
     comparison.
+  - **Editable colours**: palette presets (default, colour-blind safe Okabe–Ito, greyscale for print), base colours (branches,
+    band ticks, node and bootstrap values, cut-off line) and one colour per cluster, saved with the comparison and used in the
+    SVG/PNG exports and the report.
   - **Bootstrap** support of the branches (band classes or profile points resampled with replacement),
     shown on the dendrogram and written in the Newick export.
   - **Band matching**: band classes built with the comparison tolerance and the binary presence/absence
@@ -49,6 +61,12 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
   gel lanes using band-based coefficients. See
   [docs/migration-from-gelcompar.md](docs/migration-from-gelcompar.md) and the samples in
   `public/samples/`.
+- **Import from the desktop GelJ**: experiments exported with *Export experiment* (.zip), backups made with
+  *Backups › Create backup* (.zip) or the GelJ folder are read in the browser (ZIP reader in `src/core/zip.ts`,
+  formats in `src/core/desktop.ts`), previewed and imported with their lanes, lane details, bands, molecular
+  weights, reference lanes, markers, laboratories and, from new backups, studies and comparisons. Lanes are
+  normalised again by GelJ Web when the reference lanes and the marker allow it. See
+  [docs/desktop-import.md](docs/desktop-import.md) and the samples `public/samples/gelj-desktop-*.zip`.
 - **Printable analysis reports** (print or save as PDF from the browser, A4 or US Letter, readable in black
   and white) for lab records and methods sections:
   - *Experiment report*: experiment, laboratory and dates, original and processed image, preprocessing
@@ -61,6 +79,14 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
   - Both state the software version and build commit, the generation date and the SHA-256 checksum of every
     image used, and suggest a methods paragraph. They are a print view (`src/ui/Report.tsx`) with print CSS,
     so no PDF library is needed.
+- **Lane metadata**: strain number, genus, species, country, MLST and comments, plus **user-defined fields**
+  (GelJ's "added info"): extra columns such as *Source* or *Date of isolation* added, renamed, reordered and
+  removed in the lane details table (step 5.1 and the experiment page). Fields belong to each experiment
+  (`Experiment.laneFields`, values in `Lane.extra`); the names used in other experiments are suggested and any
+  experiment's field list can be copied, so no separate template store is needed. Fields with the same name
+  (ignoring case) are one column across experiments: dendrogram labels and clusters/band-matrix CSVs, lane
+  filters, library types, bands and identification CSVs, printable reports, backups and band-table import
+  (unmapped columns can become fields). Logic in `src/core/lanefields.ts`.
 - **Markers** shipped with GelJ plus user-defined markers.
 - **Laboratories** (name, city, country) assigned to experiments, as in GelJ where each user belonged to a
   lab. Your own lab is preselected for new experiments; labs can label dendrograms, filter lanes and are

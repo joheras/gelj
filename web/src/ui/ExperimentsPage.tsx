@@ -4,6 +4,7 @@ import { SAMPLE_PROFILES, syntheticGel } from '../core/synthetic';
 import type { Experiment, Lab, Marker } from '../core/types';
 import { deleteExperiment, exportBackup, getDefaultLabId, importBackup } from '../storage/db';
 import { BandTableImport } from './BandTableImport';
+import { DesktopImport } from './DesktopImport';
 import { downloadText, fileToGray, safeFilename } from './imageio';
 import { newWork, type WorkState } from './experimentio';
 
@@ -22,6 +23,7 @@ export function ExperimentsPage({ experiments, markers, labs, onNew, onOpen, not
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [bandTable, setBandTable] = useState(false);
+  const [desktop, setDesktop] = useState(false);
 
   const openImage = async (file: File) => {
     setError(null);
@@ -83,6 +85,22 @@ export function ExperimentsPage({ experiments, markers, labs, onNew, onOpen, not
       </div>
     );
   }
+  if (desktop) {
+    return (
+      <div className="page">
+        <DesktopImport
+          markers={markers}
+          labs={labs}
+          experiments={experiments}
+          onCancel={() => setDesktop(false)}
+          onDone={(msg) => {
+            setDesktop(false);
+            notify(msg);
+          }}
+        />
+      </div>
+    );
+  }
   const labName = (id: string | null | undefined) => labs.find((l) => l.id === id)?.name;
 
   return (
@@ -99,6 +117,9 @@ export function ExperimentsPage({ experiments, markers, labs, onNew, onOpen, not
           </button>
           <button onClick={() => setBandTable(true)} title="Bands from GelCompar II, BioNumerics, GelJ or a spreadsheet (CSV, TSV)">
             Import band table
+          </button>
+          <button onClick={() => setDesktop(true)} title="Experiments exported or backed up by the desktop (Java) GelJ (.zip or GelJ folder)">
+            Import from GelJ desktop
           </button>
           <button onClick={exportAll} disabled={experiments.length === 0}>
             Export all
@@ -144,6 +165,7 @@ export function ExperimentsPage({ experiments, markers, labs, onNew, onOpen, not
           </p>
           <p>
             Coming from GelCompar II or BioNumerics? Use <i>Import band table</i> to bring your band data (CSV/TSV) and compare it with new gels.
+            Used the desktop GelJ? <i>Import from GelJ desktop</i> reads its exported experiments and backups.
           </p>
           <p className="small">Your images and results are stored only in this browser. Use Export to keep a backup.</p>
         </div>

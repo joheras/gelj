@@ -137,3 +137,9 @@ not have a licence to produce real export files. Therefore:
 
 If you have real exports from GelCompar II or BioNumerics and they do not import, please open an issue
 at <https://github.com/joheras/gelj/issues> with an anonymised sample of the file.
+
+## Coming from the desktop GelJ instead
+
+Experiments analysed with the desktop (Java) GelJ do not need a band table: use **Experiments → Import from
+GelJ desktop** with the desktop's experiment exports or backups, which keeps the lane images, lane details,
+reference lanes and markers. See [desktop-import.md](desktop-import.md).

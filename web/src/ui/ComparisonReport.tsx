@@ -1,9 +1,11 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import type { BandMatching } from '../core/bandmatch';
 import { leafOrder, type ClusterNode } from '../core/cluster';
+import { extraFieldsOf, extraValue } from '../core/lanefields';
 import { chunk } from '../core/report';
 import { isBandBased } from '../core/similarity';
 import { labLabel, type Experiment, type Lab, type Lane, type Linkage, type Marker, type NormalisedLane, type OutputMode, type SimilarityMethod } from '../core/types';
+import type { DendroColours } from '../core/palette';
 import { BUILD } from './buildInfo';
 import { Dendrogram, type DendroCut, type DendroLeaf } from './Dendrogram';
 import { ChecksumTable, KeyValues, ReportSection, ReportShell } from './Report';
@@ -37,6 +39,8 @@ interface Props {
   /** Bootstrap replicates behind `support`. */
   replicates: number | null;
   markers: Marker[];
+  /** Dendrogram colours (defaults when absent). */
+  colours?: DendroColours;
   /** Further settings to list (e.g. how the tolerance was optimised). */
   extraSettings?: [string, ReactNode][];
   onClose: () => void;
@@ -54,12 +58,14 @@ const MATRIX_BLOCK = 22;
 const BAND_BLOCK = 40;
 
 /** Printable report of a comparison: settings, lanes, dendrogram, clusters and matrices. */
-export function ComparisonReport({ result: r, tolerancePercent, output, cut, support, replicates, markers, extraSettings = [], onClose }: Props) {
+export function ComparisonReport({ result: r, tolerancePercent, output, cut, support, replicates, markers, colours, extraSettings = [], onClose }: Props) {
   const [generated] = useState(() => new Date());
   const order = useMemo(() => leafOrder(r.tree), [r.tree]);
   const bandBased = isBandBased(r.similarity);
   const markerNames = [...new Set(r.entries.map((e) => markers.find((m) => m.id === e.exp.markerId)?.name ?? 'unknown marker'))];
   const experiments = [...new Map(r.entries.map((e) => [e.exp.id, e])).values()];
+  // User-defined fields with a value in at least one compared lane.
+  const extraFields = extraFieldsOf(experiments.map((e) => e.exp)).filter((f) => r.entries.some((e) => extraValue(e.lane, f) !== ''));
 
   const images: ReportImage[] = useMemo(
     () => r.entries.map((e) => ({ label: `${e.exp.name} · ${e.lane.name}`, url: e.norm.image, width: e.norm.width, height: e.norm.height })),
@@ -120,6 +126,9 @@ export function ComparisonReport({ result: r, tolerancePercent, output, cut, sup
               <th>Genus / species</th>
               <th>Country</th>
               <th>MLST</th>
+              {extraFields.map((f) => (
+                <th key={`extra:${f}`}>{f}</th>
+              ))}
               <th>Bands</th>
               {cut && <th>Cluster</th>}
             </tr>
@@ -142,6 +151,9 @@ export function ComparisonReport({ result: r, tolerancePercent, output, cut, sup
                   </td>
                   <td>{e.lane.meta.country}</td>
                   <td>{e.lane.meta.mlst}</td>
+                  {extraFields.map((f) => (
+                    <td key={`extra:${f}`}>{extraValue(e.lane, f)}</td>
+                  ))}
                   <td className="num">{e.norm.mw.length}</td>
                   {cut && <td className="num">{cut.sizes[cut.groups[i] - 1] >= 2 ? cut.groups[i] : '–'}</td>}
                 </tr>
@@ -164,6 +176,7 @@ export function ComparisonReport({ result: r, tolerancePercent, output, cut, sup
             showValues={false}
             cut={cut}
             support={support}
+            colours={colours}
           />
         </div>
         <p className="report-note">

@@ -36,18 +36,46 @@ export function HelpPage() {
             </li>
             <li>
               <b>Band detection</b> — bands are the local maxima of each lane profile above a threshold (global or per lane); edit them
-              manually if needed.
+              manually if needed. The profile of the selected lane is drawn vertically beside it, at the height of its bands: click on it
+              to add a band at the nearest peak (<span className="kbd">Alt</span> for the exact position), drag a band to move it or drag
+              over an area to select several bands. Edits on the lane and on the profile are the same. Selected bands (or all of them) can
+              be copied to other lanes with the <i>Copy bands to other lanes</i> tools or with <span className="kbd">Ctrl+C</span> /{' '}
+              <span className="kbd">Ctrl+V</span>, keeping their relative position in the lane (or the image row) and optionally snapping
+              them to the peaks of the target lane. This also works for the marker bands.
             </li>
             <li>
               <b>Laboratory</b> — in the last step (or later, from the experiment page) record the laboratory where the gel was run. Manage
               laboratories in the <i>Labs</i> section; the one marked as <i>my lab</i> is preselected for new experiments.
             </li>
             <li>
-              <b>Comparison</b> — select lanes from any experiment and build a dendrogram with band-based coefficients (Dice, Jaccard,
+              <b>Comparison</b> — search the experiments (by name, laboratory, date such as <i>2025-03</i>, or lane metadata such as strain
+              or species) with the arrow keys or the mouse, choose one and tick the lanes to compare; add lanes from as many experiments as
+              needed. The selection is listed per experiment, where single lanes or whole experiments can be removed; with a search typed,{' '}
+              <i>Select … matching lanes</i> adds every lane that matches it. Then build a dendrogram with band-based coefficients (Dice, Jaccard,
               Ochiai, Jeffrey&apos;s X, band difference, with a tolerance) or curve-based measures (Pearson, cosine, Euclidean, Manhattan) and
               UPGMA, UPGMC, single, complete, mean or Ward linkage.
             </li>
           </ol>
+        </div>
+        <div className="card">
+          <h3>Lane details and your own fields</h3>
+          <p>
+            In step <i>5.1 Lane details</i> (and in <i>Lane metadata</i> on the experiment page) the table under the gel holds the name of each
+            lane and its strain number, genus, species, country, MLST and comments. Add your own columns with <i>+ Add field</i> (for
+            instance <i>Source</i>, <i>Date of isolation</i>, <i>Antibiotic resistance</i>) and fill them like the other cells. Each column
+            header has buttons to rename the field (✎), move it left or right (◂ ▸) and remove it with its values (✕).
+          </p>
+          <p>
+            Fields belong to the experiment, but the names you have used in other experiments are suggested as you type (and listed as{' '}
+            <i>Used before</i>), and <i>Use the fields of…</i> copies the field list of another experiment, so the same fields are easy to
+            reuse. Fields with the same name (ignoring capitals) are treated as one across experiments.
+          </p>
+          <p style={{ margin: 0 }}>
+            Your fields work like the built-in ones: they are dendrogram labels on the Compare page (and so appear in the clusters and band
+            matrix CSVs), are searched by the lane filters, can give the type of library references, and are included in the bands CSV, the
+            identification CSVs, the printable reports and backups. When importing a band table, columns that are not mapped to anything
+            else can be imported as fields.
+          </p>
         </div>
         <div className="card">
           <h3>Interpreting a comparison</h3>
@@ -58,8 +86,15 @@ export function HelpPage() {
               <i>Cluster</i> column. <i>Clusters CSV</i> exports the assignment; the cut-off is saved with the comparison.
             </li>
             <li>
+              <b>Colours</b> — open <i>Colours</i> above the dendrogram to pick a palette (default, colour-blind safe, or greyscale for
+              black-and-white printing), change the colour of the branches, band ticks, node values, bootstrap values and cut-off line, and
+              give each cluster of the current cut-off its own colour (clusters are identified by their number). <i>Reset</i> restores the
+              defaults. The colours are used in the SVG and PNG exports and in the report, and are saved with the comparison; saving again
+              under the same name updates the opened comparison.
+            </li>
+            <li>
               <b>Bootstrap</b> — resamples the characters (band classes for band-based measures, profile points for curve-based ones) and
-              rebuilds the tree. The blue number at each branch is the percentage of replicates that contain the same group of lanes; values
+              rebuilds the tree. The number at each branch (blue by default) is the percentage of replicates that contain the same group of lanes; values
               above about 70% indicate a robust group. Together with the cophenetic correlation it tells how well the dendrogram represents
               the data.
             </li>
@@ -87,9 +122,9 @@ export function HelpPage() {
           <h3>Reference library and identification</h3>
           <ul>
             <li>
-              <b>Building the library</b> — on the <i>Library</i> page, select lanes of known type from complete experiments and add them
-              with a type name (pulsotype, ribotype, species…), or take the type from each lane&apos;s genus and species, species, MLST or
-              strain number. Marker lanes cannot be references. Filter the library by type, click a type to change it for one lane, use{' '}
+              <b>Building the library</b> — on the <i>Library</i> page, select lanes of known type from complete experiments (with the same experiment search as the Compare page) and add them
+              with a type name (pulsotype, ribotype, species…), or take the type from each lane&apos;s genus and species, species, MLST,
+              strain number or one of your own lane fields. Marker lanes cannot be references. Filter the library by type, click a type to change it for one lane, use{' '}
               <i>Rename type…</i> to rename every lane of a type, and <i>Remove</i> to take a lane out of the library (the experiment is not
               changed). The library is included in backups.
             </li>
@@ -114,7 +149,7 @@ export function HelpPage() {
           <p>
             Use <i>Import band table</i> on the Experiments page to bring band data exported from GelCompar II / BioNumerics (band-matching or
             character tables, lists of bands), GelJ or a spreadsheet as CSV or tab-delimited text. Map the columns (lane key, strain, genus,
-            species, country, MLST, comments, laboratory, bands), check the preview and import: each table becomes an experiment of lanes
+            species, country, MLST, comments, laboratory, bands; other columns can become lane fields), check the preview and import: each table becomes an experiment of lanes
             drawn from their bands.
           </p>
           <p style={{ margin: 0 }}>
@@ -125,6 +160,27 @@ export function HelpPage() {
               migration guide
             </a>{' '}
             maps reference systems, tolerance, coefficients, clustering and cut-offs to GelJ Web and lists the supported layouts.
+          </p>
+        </div>
+        <div className="card">
+          <h3>Coming from the desktop GelJ</h3>
+          <p>
+            Use <i>Import from GelJ desktop</i> on the Experiments page. It reads the ZIP files made by the desktop's <i>Export experiment</i>{' '}
+            and <i>Backups › Create backup</i>, or the GelJ folder itself (choose the folder that holds <code>GelJDBImages</code> and{' '}
+            <code>standardfiles</code>). The preview lists every experiment with its lanes, reference lanes, marker and laboratory; experiments
+            imported before are unselected.
+          </p>
+          <p style={{ margin: 0 }}>
+            Lanes keep their details (genus, species, strain, country, MLST, comments; extra fields go to the comments), bands and molecular
+            weights. When the reference lanes and the marker are known, the lanes are normalised again by GelJ Web and the preview shows how
+            close the new molecular weights are to the desktop's. Desktop markers become user markers, labs become laboratories, and backups
+            made by an up-to-date desktop also bring study names and comparisons. Unfinished experiments cannot be imported (they are
+            serialised Java objects). Backups of older desktop versions do not include the database tables, so names and lane details are
+            missing and reference lanes are recognised from their molecular weights; see the{' '}
+            <a href="https://github.com/joheras/gelj/blob/main/web/docs/desktop-import.md" target="_blank" rel="noreferrer">
+              format notes
+            </a>
+            .
           </p>
         </div>
         <div className="card">
@@ -165,7 +221,7 @@ export function HelpPage() {
                 <td>
                   <span className="kbd">Del</span>
                 </td>
-                <td>Delete the selected lane or band</td>
+                <td>Delete the selected lane or bands</td>
               </tr>
               <tr>
                 <td>
@@ -182,6 +238,30 @@ export function HelpPage() {
               <tr>
                 <td>Double-click</td>
                 <td>Add a band at that position (band-picking steps)</td>
+              </tr>
+              <tr>
+                <td>
+                  <span className="kbd">Shift</span>/<span className="kbd">Ctrl</span>+click, <span className="kbd">Shift</span>+drag
+                </td>
+                <td>Select several bands of a lane (on the lane or its profile)</td>
+              </tr>
+              <tr>
+                <td>
+                  <span className="kbd">Ctrl+A</span>
+                </td>
+                <td>Select every band of the selected lane</td>
+              </tr>
+              <tr>
+                <td>
+                  <span className="kbd">Ctrl+C</span> / <span className="kbd">Ctrl+V</span>
+                </td>
+                <td>Copy the selected bands (all if none) / paste them into the selected lane</td>
+              </tr>
+              <tr>
+                <td>
+                  <span className="kbd">Alt</span>
+                </td>
+                <td>On the lane profile: place or move a band exactly, without snapping to a peak</td>
               </tr>
             </tbody>
           </table>

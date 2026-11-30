@@ -1,5 +1,7 @@
 // Shared data model for GelJ Web.
 
+import type { DendroColours } from './palette';
+
 /** 8-bit greyscale image (values 0..255), row-major. */
 export interface GrayImage {
   width: number;
@@ -42,6 +44,8 @@ export interface Lane {
   /** Band positions, in pixels from the top of the lane rectangle. Sorted ascending. */
   bands: number[];
   meta: LaneMeta;
+  /** Values of the experiment's user-defined fields (`Experiment.laneFields`), by field name; absent = none. */
+  extra?: Record<string, string>;
 }
 
 /** Fit models, numbered as ImageJ's CurveFitter so legacy marker files keep working. */
@@ -126,6 +130,8 @@ export interface Experiment {
   preprocessing?: PreprocessStep[];
   /** Set for experiments imported from a band table: their lane images are drawn from the bands, and their profiles are empty. */
   bandTable?: BandTableSource;
+  /** User-defined lane fields (extra columns of the lane details table), in display order; absent = none. */
+  laneFields?: string[];
 }
 
 /** Provenance of an experiment imported from a band table (GelCompar II / BioNumerics, spreadsheets…). */
@@ -164,8 +170,11 @@ export interface Comparison {
   /** Optimisation: maximum shift between two lanes, in the units of the tolerance; absent = 0. */
   optimisation?: number;
   output: OutputMode;
-  fields: (keyof LaneMeta | 'experiment' | 'lane' | 'lab')[];
+  /** Dendrogram label columns; user-defined lane fields are `extra:<field name>`. */
+  fields: (keyof LaneMeta | 'experiment' | 'lane' | 'lab' | `extra:${string}`)[];
   comments: string;
   /** Dendrogram cut-off defining clusters (% similarity, or distance for distance measures); absent or null = none. */
   cutoff?: number | null;
+  /** Dendrogram colours (base and cluster colours); absent = default palette. */
+  colours?: DendroColours;
 }

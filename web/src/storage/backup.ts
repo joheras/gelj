@@ -1,7 +1,9 @@
 // Validation of imported backups: malformed records are rejected before anything is written, and
 // fields missing in backups made by older versions get their default values.
 import { LINKAGES } from '../core/cluster';
+import { parseExtra, parseFieldList } from '../core/lanefields';
 import type { LibraryEntry } from '../core/identify';
+import { parseColours } from '../core/palette';
 import { SIMILARITY_METHODS } from '../core/similarity';
 import type { Comparison, Experiment, Lab, Lane, Marker, NormalisedLane, PreprocessStep } from '../core/types';
 import { EMPTY_META } from '../core/types';
@@ -39,6 +41,7 @@ function lane(v: unknown): Lane {
   need(isObj(r) && isNum(r.x) && isNum(r.y) && isNum(r.w) && isNum(r.h), `lane ${v.id} has no valid rectangle`);
   need(v.bands === undefined || isNumArray(v.bands), `lane ${v.id} has invalid bands`);
   const meta = isObj(v.meta) ? v.meta : {};
+  const extra = parseExtra(v.extra);
   return {
     id: v.id,
     name: str(v.name, 'Lane'),
@@ -47,6 +50,8 @@ function lane(v: unknown): Lane {
     threshold: isNum(v.threshold) ? v.threshold : 128,
     bands: ((v.bands as number[] | undefined) ?? []).slice().sort((a, b) => a - b),
     meta: Object.fromEntries(Object.keys(EMPTY_META).map((k) => [k, str(meta[k])])) as unknown as Lane['meta'],
+    // User-defined fields: absent in older backups and in lanes without values.
+    ...(extra ? { extra } : {}),
   };
 }
 
@@ -71,6 +76,7 @@ function experiment(v: unknown): Experiment {
   const lanes = list(v.lanes, 'lanes').map(lane);
   const norm = list(v.normalised, 'normalised').map(normalised);
   const status = v.status === 'complete' && norm.length > 0 ? 'complete' : 'draft';
+  const laneFields = parseFieldList(v.laneFields);
   return {
     id: v.id,
     name: str(v.name, 'Untitled experiment'),
@@ -92,6 +98,7 @@ function experiment(v: unknown): Experiment {
     labId: typeof v.labId === 'string' ? v.labId : null,
     ...(bandTableSource(v.bandTable) ?? {}),
     ...(Array.isArray(v.preprocessing) ? { preprocessing: preprocessing(v.preprocessing) } : {}),
+    ...(laneFields ? { laneFields } : {}),
   };
 }
 
@@ -149,6 +156,7 @@ function comparison(v: unknown): Comparison {
       : 'dendrogram+images+bands',
     fields: Array.isArray(v.fields) ? (v.fields.filter((f) => typeof f === 'string') as Comparison['fields']) : ['lane'],
     comments: str(v.comments),
+    ...(parseColours(v.colours) ? { colours: parseColours(v.colours) } : {}),
   };
 }
 

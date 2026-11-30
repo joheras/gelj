@@ -106,4 +106,14 @@ describe('identification', () => {
     expect(summary[1]).toMatch(/^"Q""1","A","A1","A",100\.00,0\.00000,5,"B",[\d.]+,[\d.]+,2$/);
     expect(summary[2]).toMatch(/^"Q""2","B","B1","B",100\.00/);
   });
+
+  it('writes the metadata of the queries (fixed and user-defined fields) after their names', () => {
+    const l = lane([1000, 800, 500, 305, 100]);
+    const queries = [{ name: 'Q', fields: ['EC-1', 'Blood'], lane: l, result: identify(l, library, { similarity: 'Dice', tolerance: 1, cutoff: 80 }) }];
+    const hits = hitsCsv(queries, (s) => s, 1, ['Strain number', 'Source']).split('\n');
+    expect(hits[0]).toMatch(/^"Query","Strain number","Source","Rank"/);
+    expect(hits[1]).toMatch(/^"Q","EC-1","Blood",1,"A","A1"/);
+    const summary = summaryCsv(queries, (s) => s, ['Strain number', 'Source', 'Missing']).split('\n');
+    expect(summary[1]).toMatch(/^"Q","EC-1","Blood","","A"/);
+  });
 });

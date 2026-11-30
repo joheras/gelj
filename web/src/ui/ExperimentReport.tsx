@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
+import { extraValue, laneFieldsOf } from '../core/lanefields';
 import { migrationModel } from '../core/normalise';
 import { describeStep, fitParameters, formatDateTime, formatNumber } from '../core/report';
 import { labLabel, type Experiment, type Lab, type Lane, type Marker, type NormalisedLane } from '../core/types';
@@ -37,6 +38,7 @@ const mwText = (v: number) => (Number.isFinite(v) ? String(Number(v.toPrecision(
 export function ExperimentReport({ experiment: e, marker, lab, unsaved, onClose }: Props) {
   const [generated] = useState(() => new Date());
   const lanes = e.lanes;
+  const extraFields = laneFieldsOf(e);
   const refs = lanes.filter((l) => l.isReference);
   const normOf = (l: Lane) => e.normalised.find((n) => n.laneId === l.id);
   const fit = useMemo(() => {
@@ -183,6 +185,9 @@ export function ExperimentReport({ experiment: e, marker, lab, unsaved, onClose 
               {META.map(([k, label]) => (
                 <th key={k}>{label}</th>
               ))}
+              {extraFields.map((f) => (
+                <th key={`extra:${f}`}>{f}</th>
+              ))}
               <th>Bands</th>
               {!imported && (
                 <>
@@ -199,6 +204,9 @@ export function ExperimentReport({ experiment: e, marker, lab, unsaved, onClose 
                 <td>{l.isReference ? 'Reference' : 'Sample'}</td>
                 {META.map(([k]) => (
                   <td key={k}>{l.meta[k]}</td>
+                ))}
+                {extraFields.map((f) => (
+                  <td key={`extra:${f}`}>{extraValue(l, f)}</td>
                 ))}
                 <td className="num">{normOf(l)?.mw.length ?? l.bands.length}</td>
                 {!imported && (

@@ -83,4 +83,42 @@ describe('backup import', () => {
     expect(b.experiments[0].preprocessing).toEqual([{ op: 'gamma', params: { gamma: 0.8 } }, { op: 'invert', params: {} }]);
     expect(b.experiments[1].preprocessing).toBeUndefined();
   });
+
+  it('keeps the dendrogram colours of comparisons and leaves them out in older backups', () => {
+    const c = { id: 'c', laneRefs: ['e/1', 'e/2'], similarity: 'Dice', linkage: 'UPGMA' };
+    const b = parseBackup({
+      format: 'gelj-web',
+      comparisons: [c, { ...c, id: 'd', colours: { branch: '#112233', clusters: ['#abc', 'bad'] } }, { ...c, id: 'x', colours: 'red' }],
+    });
+    expect(b.comparisons[0].colours).toBeUndefined();
+    expect(b.comparisons[1].colours?.branch).toBe('#112233');
+    expect(b.comparisons[1].colours?.clusters).toEqual(['#aabbcc']);
+    expect(b.comparisons[2].colours).toBeUndefined();
+  });
+
+  it('keeps user-defined lane fields and their values, and leaves them absent in older backups', () => {
+    const b = parseBackup({
+      format: 'gelj-web',
+      experiments: [
+        {
+          id: 'a',
+          image: img,
+          laneFields: ['Source', 'source', 7, 'Date'],
+          lanes: [
+            { id: 'l1', rect: { x: 0, y: 0, w: 1, h: 1 }, extra: { Source: 'Blood', Date: 2021, Junk: [] } },
+            { id: 'l2', rect: { x: 0, y: 0, w: 1, h: 1 }, extra: 'bad' },
+          ],
+        },
+        { id: 'b', image: img, lanes: [{ id: 'l', rect: { x: 0, y: 0, w: 1, h: 1 } }] },
+      ],
+      comparisons: [{ id: 'c', laneRefs: [], similarity: 'Dice', linkage: 'UPGMA', fields: ['lane', 'extra:Source'] }],
+    });
+    const [a, old] = b.experiments;
+    expect(a.laneFields).toEqual(['Source', 'Date']);
+    expect(a.lanes[0].extra).toEqual({ Source: 'Blood', Date: '2021' });
+    expect(a.lanes[1].extra).toBeUndefined();
+    expect(old.laneFields).toBeUndefined();
+    expect('extra' in old.lanes[0]).toBe(false);
+    expect(b.comparisons[0].fields).toEqual(['lane', 'extra:Source']);
+  });
 });
