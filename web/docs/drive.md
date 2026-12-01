@@ -248,14 +248,20 @@ late 2026 ("Google Auth Platform").
    - *Authorised redirect URIs*: none (the token model uses a popup).
    - Copy the **Client ID** (`<project number>-xxxx.apps.googleusercontent.com`). There is no client secret
      to use: a browser app cannot keep one.
-8. **API key** for the Picker: *APIs & Services → Credentials → Create credentials → API key*. Edit it:
-   - *Application restrictions*: **Websites** → `https://joheras.github.io/*`, `http://localhost:5173/*`,
-     `http://localhost:4173/*`.
-   - *API restrictions*: **Restrict key** → **Google Picker API** and **Google Drive API**. The Picker
-     itself calls the Drive API with this key to list the files; with the Picker API alone it shows
-     *"The API developer key is invalid"*.
-   The key ends up in the public JavaScript (that is how Picker keys work); the restrictions are what
-   protect it. Changes to a key can take a few minutes to apply.
+8. **API key** for the Picker: *APIs & Services → Credentials → Create credentials → API key*, in the same
+   project as the OAuth client. **Leave it without restrictions** (*Don't restrict key*).
+   - Tested on GelJ Web (December 2026): with the key restricted to the websites above and to the Picker
+     and Drive APIs, the Drive API calls worked but the Picker showed *"The API developer key is invalid"*.
+     With no restrictions it works. The Picker runs in a `docs.google.com` frame, which a website
+     restriction does not cover.
+   - Why it is acceptable: the key only identifies the project to Google. It gives no access to anyone's
+     files (that needs the user's OAuth sign-in), and it ends up in the public JavaScript anyway. Keep
+     **only the Google Drive API and Google Picker API enabled** in the project, so the key cannot be used
+     for anything else. The worst misuse is someone spending those APIs' free quota.
+   - Restricting the key again is untested. To try, set *Websites* to `https://joheras.github.io/*`,
+     `http://localhost:5173/*`, `http://localhost:4173/*` and `https://docs.google.com/*`, and the APIs to
+     Picker + Drive. Then check that a file shared with a specific person still opens. Changes to a key take
+     a few minutes to apply.
 9. **GitHub**: repository *Settings → Secrets and variables → Actions → Variables* → *New repository
    variable*:
    - `GOOGLE_CLIENT_ID` = the client ID,
