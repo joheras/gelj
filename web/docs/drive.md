@@ -186,7 +186,9 @@ selected experiments and their markers, laboratories and reference-library entri
 The share file is a snapshot: later edits are not propagated (share again to send a new version). Access is
 managed or removed in Google Drive.
 
-The **recipient** opens the link (or *Open shared from Drive…* in the Drive panel). GelJ Web asks them to
+The **recipient** opens the link. If the file is shared with *anyone with the link*, GelJ Web reads it
+directly with the API key (`files.get?alt=media&key=…`): no sign-in and no Picker. Otherwise (shared with
+specific people), or with *Open shared from Drive…* in the Drive panel, GelJ Web asks them to
 sign in and opens the **Google Picker** — on that file when the link carries its id
 (`DocsView.setFileIds`), otherwise on files shared with them. Picking the file grants GelJ Web access to it
 under `drive.file`; it is downloaded, validated with `parseBackup`, summarised, and imported with the

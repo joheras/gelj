@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react
 import type { Experiment } from '../core/types';
 import { pickerEnabled } from '../drive/config';
 import { getDriveStatus, setAutoRenew, signIn, signOut, subscribeDrive, syncNow, type DriveStatus } from '../drive/service';
-import { pickSharedFiles, readSharedFiles, shareExperiments, sharedFileFromHash, type ShareResult } from '../drive/share';
+import { pickSharedFiles, readLinkSharedFile, readSharedFiles, shareExperiments, sharedFileFromHash, type ShareResult } from '../drive/share';
 import type { BackupContents } from '../storage/backup';
 import { importBackup } from '../storage/db';
 
@@ -358,6 +358,20 @@ function OpenSharedDialog({ fileId, onClose, notify }: { fileId: string | null; 
   const [error, setError] = useState<string | null>(null);
   const [files, setFiles] = useState<{ name: string; contents: BackupContents; data: unknown }[] | null>(null);
 
+  // A file shared with anyone with the link opens directly, without signing in or the Picker.
+  const [checking, setChecking] = useState(!!fileId && pickerEnabled());
+  useEffect(() => {
+    if (!fileId || !pickerEnabled()) return;
+    let cancelled = false;
+    readLinkSharedFile(fileId)
+      .then((f) => !cancelled && f && setFiles([f]))
+      .catch((e: Error) => !cancelled && setError(e.message))
+      .finally(() => !cancelled && setChecking(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [fileId]);
+
   const pick = async () => {
     setBusy(true);
     setError(null);
@@ -392,12 +406,19 @@ function OpenSharedDialog({ fileId, onClose, notify }: { fileId: string | null; 
           Opening shared files directly is not available in this installation. Open the file in Google Drive, download it and use <i>Import</i> on
           the Experiments page.
         </p>
+      ) : checking ? (
+        <p style={{ margin: 0 }}>Opening the shared file…</p>
       ) : !files ? (
-        <p style={{ margin: 0 }}>
-          {fileId ? 'Someone shared GelJ Web experiments with you. ' : ''}
-          Sign in with Google and pick the shared <i>.gelj.json</i> file in Google&apos;s window: GelJ Web is only given access to the file you
-          pick. The experiments are then copied into this browser.
-        </p>
+        <>
+          <p style={{ margin: 0 }}>
+            {fileId ? 'Someone shared GelJ Web experiments with you. ' : ''}
+            Sign in with Google and pick the shared <i>.gelj.json</i> file in Google&apos;s window: GelJ Web is only given access to the file you
+            pick. The experiments are then copied into this browser.
+          </p>
+          <p className="small muted" style={{ margin: 0 }}>
+            If Google&apos;s window shows an error, open the file in Google Drive, download it and use <i>Import</i> on the Experiments page.
+          </p>
+        </>
       ) : (
         <>
           {files.map((f) => (
@@ -423,7 +444,7 @@ function OpenSharedDialog({ fileId, onClose, notify }: { fileId: string | null; 
               Import
             </button>
           ) : (
-            <button className="primary" onClick={pick} disabled={busy}>
+            <button className="primary" onClick={pick} disabled={busy || checking}>
               {busy ? 'Opening…' : 'Choose in Google Drive…'}
             </button>
           ))}

@@ -4,8 +4,10 @@
 // written as one GelJ Web backup file in the sender's "GelJ Web" folder, and Drive gives read access to the
 // people named (Drive e-mails them, with a link that opens GelJ Web) or to anyone with the link.
 //
-// Recipient: with the drive.file scope GelJ Web cannot read a file it did not create until the user picks it
-// in the Google Picker; picking grants access to that one file, which is then downloaded, validated and imported.
+// Recipient: a file shared with "anyone with the link" is read directly with the API key, with no sign-in and
+// no Picker. A file shared with specific people needs the user's token, and with the drive.file scope GelJ Web
+// cannot read a file it did not create until the user picks it in the Google Picker; picking grants access to
+// that one file, which is then downloaded, validated and imported.
 import { exportBackup, type Backup } from '../storage/db';
 import { parseBackup, type BackupContents } from '../storage/backup';
 import { loadScript } from './auth';
@@ -122,6 +124,36 @@ export async function pickSharedFiles(fileId?: string | null): Promise<PickerDoc
       .build()
       .setVisible(true);
   });
+}
+
+/**
+ * Reads a shared file that anyone with the link can open, using only the API key (no sign-in, no Picker).
+ * Null if the file is not shared that way (or cannot be reached); throws if it is not a GelJ Web file.
+ */
+export async function readLinkSharedFile(fileId: string): Promise<{ name: string; contents: BackupContents; data: unknown } | null> {
+  if (!GOOGLE_API_KEY) return null;
+  const url = (q: string) => `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?${q}&key=${encodeURIComponent(GOOGLE_API_KEY)}`;
+  let meta: Response, body: Response;
+  try {
+    meta = await fetch(url('fields=name'));
+    if (!meta.ok) return null;
+    body = await fetch(url('alt=media'));
+    if (!body.ok) return null;
+  } catch {
+    return null;
+  }
+  const name = ((await meta.json()) as { name?: string }).name ?? 'Shared file';
+  let data: unknown;
+  try {
+    data = await body.json();
+  } catch {
+    throw new Error(`${name} is not a GelJ Web file.`);
+  }
+  try {
+    return { name, contents: parseBackup(data), data };
+  } catch (e) {
+    throw new Error(`${name}: ${(e as Error).message}`);
+  }
 }
 
 /** Downloads and validates picked files; the result can be passed to importBackup. */
