@@ -26,6 +26,11 @@ export function HelpPage() {
             </a>
             .
           </p>
+          <p className="small muted" style={{ margin: '8px 0 0' }}>
+            <b>Theme:</b> the button at the right of the top bar switches between <i>System</i> (follow your operating system), <i>Light</i> and{' '}
+            <i>Dark</i>; the choice is remembered in this browser. Dendrograms and the band-matching matrix keep a white background in both
+            themes, like their exports.
+          </p>
         </div>
         <div className="card">
           <h3>Workflow</h3>

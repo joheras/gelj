@@ -22,8 +22,9 @@
   background: var(--bg);
 }
 
+/* Dark theme: when the system asks for it (unless light is forced in the top bar) or when it is forced. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --bg: #0f1419;
     --surface: #171d24;
     --surface-2: #1f2730;
@@ -40,6 +41,24 @@
     --shadow: none;
     color-scheme: dark;
   }
+}
+
+:root[data-theme='dark'] {
+  --bg: #0f1419;
+  --surface: #171d24;
+  --surface-2: #1f2730;
+  --border: #2f3a46;
+  --text: #e3e8ee;
+  --muted: #93a1b0;
+  --accent: #4c93ff;
+  --accent-contrast: #0b1220;
+  --accent-soft: #1b2b45;
+  --danger: #f2716b;
+  --ok: #4ac26b;
+  --warn: #d4a72c;
+  --ref: #f0a04b;
+  --shadow: none;
+  color-scheme: dark;
 }
 
 * {
@@ -846,6 +865,20 @@ table.grid td input[type='text'] {
   border-bottom-color: var(--accent);
 }
 
+/* Figures keep paper colours in both themes, like their exports (dendrogram, band-matching matrix). */
+.paper {
+  --text: #111;
+  --muted: #555;
+  --border: #d0d5dd;
+  --surface: #fff;
+  --surface-2: #f2f4f7;
+  color-scheme: light;
+  background: #fff;
+  color: #111;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
 .dendro-wrap {
   overflow: auto;
   background: #fff;
@@ -1437,4 +1470,28 @@ body.report-open #root {
 
 .lane-meta-editor button.field-tool.danger:hover:not(:disabled) {
   color: var(--danger);
+}
+
+/* Theme toggle (top bar) */
+.theme-toggle {
+  margin-left: auto;
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+  padding: 6px 8px;
+}
+
+.app-status:not(:empty) ~ .theme-toggle,
+.drive-status:not(:empty) ~ .theme-toggle {
+  margin-left: -16px;
+}
+
+.theme-toggle:hover:not(:disabled) {
+  color: var(--text);
+}
+
+@media (max-width: 900px) {
+  .theme-toggle-label {
+    display: none;
+  }
 }

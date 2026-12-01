@@ -3,6 +3,7 @@ import type { LibraryEntry } from './core/identify';
 import type { Experiment, Lab, Marker } from './core/types';
 import { getDefaultLabId, listExperiments, listLabs, listLibrary, listMarkers, onChange } from './storage/db';
 import { AppStatus } from './ui/AppStatus';
+import { ThemeToggle } from './ui/ThemeToggle';
 import { ComparePage } from './ui/ComparePage';
 import { DriveButton } from './ui/DrivePanel';
 import { workFromExperiment, type WorkState } from './ui/experimentio';
@@ -145,6 +146,7 @@ export default function App() {
         <div className="drive-status">
           <DriveButton notify={setToast} />
         </div>
+        <ThemeToggle />
       </header>
       {loadingExp && <div className="toast">Loading experiment…</div>}
       {toast && <div className="toast">{toast}</div>}

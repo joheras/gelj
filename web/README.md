@@ -92,6 +92,8 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
   lab. Your own lab is preselected for new experiments; labs can label dendrograms, filter lanes and are
   included in the bands CSV and in exports.
 - Opens TIFF (8/16-bit), PNG, JPEG, GIF, BMP and WebP images.
+- **Light and dark themes**: follows the operating system by default; the top-bar button forces light or dark
+  (remembered per browser, also applied to the privacy and terms pages).
 - **Google Drive sync and sharing** (optional): sign in with Google to keep experiments, comparisons,
   markers, labs and the reference library in a *GelJ Web* folder of your own Drive and in sync between
   computers (incremental, works offline and catches up later, conflicts keep both versions), and share

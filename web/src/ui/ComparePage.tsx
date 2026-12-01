@@ -802,7 +802,7 @@ function BandTable({ result, cut, colours }: { result: Result; cut: DendroCut | 
         {classes.length} band classes ({polymorphic} polymorphic) · tolerance ±{result.tolerance.toPrecision(3)} · columns headed by the mean
         molecular weight of each class
       </span>
-      <div className="table-wrap" style={{ maxHeight: '70vh' }}>
+      <div className="table-wrap paper" style={{ maxHeight: '70vh' }}>
         <table className="matrix" style={{ borderCollapse: 'collapse' }}>
           <thead>
             <tr>

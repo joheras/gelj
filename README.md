@@ -43,6 +43,7 @@ are never uploaded. The app can be installed and works offline after the first v
   image checksums and a suggested methods paragraph.
 - **Laboratories**, lane metadata (strain, species, country, MLST…) and export/import of all the data.
 - Opens TIFF (8/16-bit), PNG, JPEG, GIF, BMP and WebP images.
+- Light and dark themes (follows the system, or chosen from the top bar).
 
 ### Development
 
