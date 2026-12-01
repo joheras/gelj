@@ -80,6 +80,18 @@ point to the original development machine: to build it, point them to the JARs i
 available, then build with NetBeans or `ant jar`. Built-in molecular-weight markers are in
 [`standardfiles/`](standardfiles/).
 
+## License
+
+GelJ is free software: you can redistribute it and/or modify it under the terms of the
+[GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version (SPDX: `GPL-3.0-or-later`). It is distributed in the hope that
+it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. The bundled third-party libraries in [`dependencies/`](dependencies/) keep their
+own licences (Weka and SSJ are GPL v3, Apache Commons Lang is Apache 2.0).
+
+Using the hosted version is subject to its [terms of use](https://joheras.github.io/gelj/terms.html) and
+[privacy policy](https://joheras.github.io/gelj/privacy.html).
+
 ## Citation
 
 If you use GelJ in your research, please cite:

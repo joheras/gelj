@@ -30,5 +30,6 @@
     "vite": "^6.3.5",
     "vitest": "^3.2.4"
   },
-  "description": "GelJ Web: DNA fingerprint gel analysis in the browser"
+  "description": "GelJ Web: DNA fingerprint gel analysis in the browser",
+  "license": "GPL-3.0-or-later"
 }

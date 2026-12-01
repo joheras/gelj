@@ -216,9 +216,9 @@ Everything below is done once, in the Google account that will own the project (
 account, not a personal one). Google's console changes its layout often; the names below are those of
 late 2026 ("Google Auth Platform").
 
-1. **Fill in the placeholders** of `web/public/privacy.html` and `web/public/terms.html` (highlighted in
-   yellow: maintainer/institution, contact e-mail, effective date, licence, jurisdiction) and publish them
-   (merge to `main`). Check that <https://joheras.github.io/gelj/privacy.html> and
+1. **Privacy policy and terms** — `web/public/privacy.html` and `web/public/terms.html` state the maintainer,
+   contact e-mail, effective date, licence (GPL-3.0-or-later) and governing law (Spain, courts of Logroño).
+   Keep them up to date and publish any change (merge to `main`). Check that <https://joheras.github.io/gelj/privacy.html> and
    <https://joheras.github.io/gelj/terms.html> load.
 2. **Create a project** at <https://console.cloud.google.com/> → project selector → *New project* (e.g.
    "GelJ Web"). Note the **project number** (Dashboard / project settings).
