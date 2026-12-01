@@ -1,7 +1,7 @@
 // Google Drive API v3 over fetch (no Google client library). Implements the DriveClient used by the sync and
 // the calls needed to share experiments. With the drive.file scope these calls only see files created by
 // GelJ Web or opened with it through the Google Picker.
-import { DriveError, KINDS, type DriveClient, type Kind, type RemoteFile } from './sync';
+import { DriveError, KINDS, type DriveClient, type Kind, type RemoteFile, type RemoteImage } from './sync';
 
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -13,6 +13,7 @@ const MULTIPART_LIMIT = 4 * 1024 * 1024;
 /** appProperties (private to this app) that mark GelJ Web's files. */
 const ROOT = { gelj: 'root' };
 const RECORD = 'record';
+const IMAGE = 'image';
 export const SHARE = 'share';
 
 type Token = () => Promise<string>;
@@ -110,15 +111,16 @@ export class FetchDrive implements DriveClient {
     return { id: f.id, kind: file.kind, rid: file.rid, hash: f.appProperties?.hash ?? file.hash, modifiedTime: f.modifiedTime ?? '' };
   }
 
-  /** Creates or replaces a JSON file (metadata + content). */
-  async uploadFile(meta: Record<string, unknown>, content: string, fileId: string | undefined, fields: string): Promise<FileMeta> {
+  /** Creates or replaces a file (metadata + content; a string is uploaded as JSON). */
+  async uploadFile(meta: Record<string, unknown>, content: string | Blob, fileId: string | undefined, fields: string): Promise<FileMeta> {
     const method = fileId ? 'PATCH' : 'POST';
     const path = fileId ? `/files/${fileId}` : '/files';
-    const body = new Blob([content], { type: 'application/json' });
+    const body = typeof content === 'string' ? new Blob([content], { type: 'application/json' }) : content;
+    const type = body.type || 'application/octet-stream';
     if (body.size <= MULTIPART_LIMIT) {
       const boundary = `gelj${Math.random().toString(36).slice(2)}`;
       const multipart = new Blob([
-        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n`,
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: ${type}\r\n\r\n`,
         body,
         `\r\n--${boundary}--`,
       ]);
@@ -130,12 +132,35 @@ export class FetchDrive implements DriveClient {
     }
     const start = await this.call<Response>(
       `${UPLOAD}${path}?uploadType=resumable&fields=${fields}`,
-      { method, headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': 'application/json' }, body: JSON.stringify(meta) },
+      { method, headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': type }, body: JSON.stringify(meta) },
       true,
     );
     const location = start.headers.get('Location');
     if (!location) throw new DriveError('Google Drive: the upload could not be started', 0);
     return this.call<FileMeta>(location, { method: 'PUT', body });
+  }
+
+  async listImages(): Promise<RemoteImage[]> {
+    const files = await this.list(`appProperties has { key='gelj' and value='${IMAGE}' } and trashed=false and 'me' in owners`, 'id,modifiedTime,appProperties');
+    return files.flatMap((f) => (f.appProperties?.hash ? [{ id: f.id, hash: f.appProperties.hash, modifiedTime: f.modifiedTime ?? '' }] : []));
+  }
+
+  async uploadImage(image: { hash: string; folderId: string }, dataUrl: string): Promise<RemoteImage> {
+    const blob = dataUrlToBlob(dataUrl);
+    const ext = blob.type.split('/')[1]?.replace('jpeg', 'jpg') || 'bin';
+    const f = await this.uploadFile(
+      { name: `image - ${image.hash}.${ext}`, parents: [image.folderId], mimeType: blob.type, appProperties: { gelj: IMAGE, hash: image.hash } },
+      blob,
+      undefined,
+      'id,modifiedTime',
+    );
+    return { id: f.id, hash: image.hash, modifiedTime: f.modifiedTime ?? new Date().toISOString() };
+  }
+
+  async downloadImage(fileId: string): Promise<string> {
+    const res = await this.call<Response>(`${API}/files/${fileId}?alt=media`, {}, true);
+    const type = res.headers.get('Content-Type')?.split(';')[0] || 'image/png';
+    return `data:${type};base64,${bytesToBase64(new Uint8Array(await res.arrayBuffer()))}`;
   }
 
   async trash(fileId: string): Promise<void> {
@@ -172,4 +197,21 @@ export class FetchDrive implements DriveClient {
       body: JSON.stringify({ type: 'user', role: 'reader', emailAddress: who.email }),
     });
   }
+}
+
+/** A base64 data URL as a binary Blob of its media type. */
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const m = /^data:([^;,]+)(;base64)?,(.*)$/s.exec(dataUrl);
+  if (!m) throw new Error('not a data URL');
+  if (!m[2]) return new Blob([decodeURIComponent(m[3])], { type: m[1] });
+  const bin = atob(m[3]);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: m[1] });
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
 }

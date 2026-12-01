@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { Experiment, Lab } from '../core/types';
-import { DriveError, emptyState, hashRecord, pendingChanges, syncOnce, type AnyRecord, type DriveClient, type Kind, type LocalStore, type RemoteFile, type SyncState } from './sync';
+import { DriveError, emptyState, hashRecord, ORPHAN_GRACE_MS, pendingChanges, syncOnce, type AnyRecord, type DriveClient, type Kind, type LocalStore, type RemoteFile, type SyncState } from './sync';
 
 /** In-memory Google Drive shared by several "computers". */
 class FakeDrive {
   folders = new Map<string, { trashed: boolean }>();
   files = new Map<string, RemoteFile & { content: string; trashed: boolean }>();
+  images = new Map<string, { id: string; hash: string; dataUrl: string; modifiedTime: string; trashed: boolean }>();
   uploads = 0;
   downloads = 0;
+  imageUploads = 0;
+  imageDownloads = 0;
   failNext: DriveError | null = null;
   private n = 0;
   private clock = 0;
@@ -41,15 +44,42 @@ class FakeDrive {
         check();
         this.uploads++;
         const id = file.fileId ?? `file${++this.n}`;
-        const f = { id, kind: file.kind, rid: file.rid, hash: file.hash, modifiedTime: String(++this.clock).padStart(8, '0'), content, trashed: false };
+        const f = { id, kind: file.kind, rid: file.rid, hash: file.hash, modifiedTime: this.now(), content, trashed: false };
         this.files.set(id, f);
         return f;
       },
+      listImages: async () => {
+        check();
+        return [...this.images.values()].filter((f) => !f.trashed).map(({ id, hash, modifiedTime }) => ({ id, hash, modifiedTime }));
+      },
+      uploadImage: async (im, dataUrl) => {
+        check();
+        this.imageUploads++;
+        const f = { id: `img${++this.n}`, hash: im.hash, dataUrl, modifiedTime: this.now(), trashed: false };
+        this.images.set(f.id, f);
+        return f;
+      },
+      downloadImage: async (id) => {
+        check();
+        this.imageDownloads++;
+        return this.images.get(id)!.dataUrl;
+      },
       trash: async (id) => {
         check();
-        this.files.get(id)!.trashed = true;
+        (this.files.get(id) ?? this.images.get(id))!.trashed = true;
       },
     };
+  }
+
+  now() {
+    return new Date(Date.now() + ++this.clock).toISOString();
+  }
+  /** Makes every image file older than the grace time for unused images. */
+  ageImages() {
+    for (const im of this.images.values()) im.modifiedTime = new Date(Date.now() - ORPHAN_GRACE_MS - 1000).toISOString();
+  }
+  liveImages() {
+    return [...this.images.values()].filter((f) => !f.trashed);
   }
 
   live(kind: Kind) {
@@ -353,6 +383,74 @@ describe('Drive sync', () => {
     expect(b.data.library.get('e1/L1')).toMatchObject({ type: 'PT-1' });
     // What B stored is what A has: nothing to send back.
     expect((await b.sync()).uploaded).toBe(0);
+  });
+
+  it('stores experiment images as separate files, uploaded once and not downloaded again when known', async () => {
+    const drive = new FakeDrive();
+    const a = new Computer(drive);
+    const IMG2 = 'data:image/png;base64,BBBB';
+    a.data.experiments.set('e1', exp('e1', 'Gel', { image: IMG2 }));
+    await a.sync();
+    expect(drive.imageUploads).toBe(2); // original and processed image
+    const file = drive.live('experiments')[0];
+    expect(file.content).not.toContain('data:image');
+    expect(file.content).toContain('gelj-image:');
+
+    const b = new Computer(drive);
+    await b.sync();
+    expect(drive.imageDownloads).toBe(2);
+    expect((b.data.experiments.get('e1') as Experiment).image).toBe(IMG2);
+
+    // Editing metadata sends only the small JSON, both ways.
+    edit(a, 'e1', { name: 'renamed' });
+    await a.sync();
+    await b.sync();
+    expect(drive.imageUploads).toBe(2);
+    expect(drive.imageDownloads).toBe(2);
+    expect((b.data.experiments.get('e1') as Experiment).name).toBe('renamed');
+    expect(await pendingChanges(b.store, b.state)).toBe(0);
+
+    // A new experiment with the same images reuses them.
+    a.data.experiments.set('e2', exp('e2', 'Copy', { image: IMG2 }));
+    await a.sync();
+    expect(drive.imageUploads).toBe(2);
+  });
+
+  it('moves images no experiment uses to the trash after a grace time', async () => {
+    const drive = new FakeDrive();
+    const a = new Computer(drive);
+    a.data.experiments.set('e1', exp('e1', 'Gel', { image: 'data:image/png;base64,OLD' }));
+    await a.sync();
+    edit(a, 'e1', { image: 'data:image/png;base64,NEW' });
+    await a.sync();
+    expect(drive.liveImages()).toHaveLength(3);
+    await a.sync(); // recent: kept, another computer may be using it
+    expect(drive.liveImages()).toHaveLength(3);
+    drive.ageImages();
+    await a.sync();
+    expect(drive.liveImages().map((i) => i.dataUrl).sort()).toEqual(['data:image/png;base64,AAAA', 'data:image/png;base64,NEW']);
+
+    a.data.experiments.delete('e1');
+    await a.sync();
+    drive.ageImages();
+    await a.sync();
+    expect(drive.liveImages()).toHaveLength(0);
+  });
+
+  it('skips (and retries later) an experiment whose image is missing in Drive', async () => {
+    const drive = new FakeDrive();
+    const a = new Computer(drive);
+    a.data.experiments.set('e1', exp('e1'));
+    await a.sync();
+    const lost = [...drive.images.values()][0];
+    lost.trashed = true;
+    const b = new Computer(drive);
+    const r = await b.sync();
+    expect(r.messages.join()).toMatch(/image .* missing/);
+    expect(b.data.experiments.size).toBe(0);
+    lost.trashed = false;
+    await b.sync();
+    expect(b.data.experiments.size).toBe(1);
   });
 
   it('hashes records independently of key order', async () => {

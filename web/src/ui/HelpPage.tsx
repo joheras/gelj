@@ -134,14 +134,17 @@ export function HelpPage() {
             <ul>
               <li>
                 <b>Sync</b> — optional. Press the cloud button in the top bar and <i>Sign in with Google</i>: experiments, comparisons, markers,
-                laboratories and the reference library are copied to a <i>GelJ Web</i> folder in your own Google Drive and kept in sync on every
+                laboratories and the reference library are copied to a <i>GelJ Web</i> folder in your own Google Drive (gel images as separate
+                image files, uploaded once) and kept in sync on every
                 computer where you sign in with the same account. Only what changed is sent, a few seconds after each change, when the connection
                 returns and every few minutes; <i>Sync now</i> forces it. GelJ Web can only access the files it creates or that you open with it
                 (the <code>drive.file</code> permission).
               </li>
               <li>
-                <b>Offline</b> — keep working: changes are counted in the top bar and sent when you are back online. Google&apos;s sign-in lasts
-                about an hour; after that the button shows <i>Sign in to sync</i> and one click on <i>Sync now</i> continues.
+                <b>Offline</b> — keep working: changes are counted in the top bar and sent when you are back online. Google&apos;s access lasts
+                about an hour and is renewed on your next click in the app (a Google window may open and close by itself), so syncing goes on
+                without asking. If you turn off <i>Keep syncing without asking</i> in the Drive panel, press <i>Sync now</i> when the button
+                shows <i>Sign in to sync</i>.
               </li>
               <li>
                 <b>Conflicts</b> — if the same item was changed on two computers before syncing, both versions are kept: the newer keeps its name

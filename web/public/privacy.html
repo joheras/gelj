@@ -56,7 +56,8 @@
           The Google Drive features are only used if you click <i>Sign in with Google</i> in the Drive panel, or use <i>Share</i> or <i>Open
           shared from Drive</i>. Only then does your browser load Google's sign-in and Picker scripts. Sign-in uses Google Identity Services;
           GelJ Web receives a short-lived access token (about one hour) that is kept in your browser's session storage and is never sent
-          anywhere except to Google's APIs.
+          anywhere except to Google's APIs. While sync is on, the token is renewed when you click in the app shortly before it expires (you can turn this
+          off in the Drive panel); no long-lived refresh token is ever obtained or stored.
         </p>
         <table>
           <tbody>
@@ -70,8 +71,8 @@
             <tr>
               <th>What is stored in your Drive</th>
               <td>
-                A folder named <b>GelJ Web</b> with one JSON file per experiment, comparison, marker, laboratory and reference-library entry
-                (experiment files include their gel images), and the files you create with <i>Share</i>. These files are in your Drive, under
+                A folder named <b>GelJ Web</b> with one JSON file per experiment, comparison, marker, laboratory and reference-library entry,
+                one image file per gel image used by your experiments, and the files you create with <i>Share</i>. These files are in your Drive, under
                 your Google account and Google's terms; we have no access to them.
               </td>
             </tr>

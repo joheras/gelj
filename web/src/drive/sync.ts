@@ -2,7 +2,10 @@
 //
 // Every record (experiment, marker, comparison, laboratory, reference-library entry) is one JSON file in the
 // "GelJ Web" folder of the user's Drive. The file is a GelJ Web backup holding just that record, so it is
-// validated with parseBackup() when downloaded and can also be imported by hand.
+// validated with parseBackup() when downloaded. The images of experiments are not inside it: each one is a
+// separate binary image file named by the hash of its content, and the JSON refers to it as
+// `gelj-image:<hash>`. An image is therefore uploaded once, however often the experiment's lanes, bands or
+// metadata change, and is not downloaded again when this computer already has it.
 //
 // The sync is a three-way comparison per record between the local copy, the Drive copy and the state of both
 // at the last successful sync (content hashes kept in SyncState). Only records that changed are transferred.
@@ -48,6 +51,14 @@ export interface RemoteFile {
   modifiedTime: string;
 }
 
+/** An experiment image in Drive (metadata only). */
+export interface RemoteImage {
+  id: string;
+  /** Hash of the image's data URL (imageHash). */
+  hash: string;
+  modifiedTime: string;
+}
+
 /** The subset of the Drive API used by the sync (implemented with fetch in client.ts). */
 export interface DriveClient {
   /** The GelJ Web folder created by this app, or null. */
@@ -60,6 +71,12 @@ export interface DriveClient {
   download(fileId: string): Promise<unknown>;
   /** Creates (no fileId) or replaces a record file. */
   upload(file: { kind: Kind; rid: string; hash: string; name: string; folderId: string; fileId?: string }, content: string): Promise<RemoteFile>;
+  /** Every image file created by this app that is not in the trash. */
+  listImages(): Promise<RemoteImage[]>;
+  /** Stores a data URL as a binary image file. */
+  uploadImage(image: { hash: string; folderId: string }, dataUrl: string): Promise<RemoteImage>;
+  /** An image file, as a data URL. */
+  downloadImage(fileId: string): Promise<string>;
   /** Moves a file to the Drive trash (recoverable for 30 days). */
   trash(fileId: string): Promise<void>;
 }
@@ -71,6 +88,8 @@ export interface SyncedRecord {
   localHash: string;
   /** Hash written in the Drive file as it was after the sync. */
   remoteHash: string;
+  /** Hashes of the images the Drive file refers to (experiments). */
+  images?: string[];
 }
 
 export interface SyncState {
@@ -104,9 +123,30 @@ export function canonicalJson(v: unknown): string {
 }
 
 export async function hashRecord(r: unknown): Promise<string> {
-  const data = new TextEncoder().encode(canonicalJson(r));
+  return hashString(canonicalJson(r));
+}
+
+/** Hash of an image's data URL: the name of its file in Drive. */
+export const imageHash = (dataUrl: string) => hashString(dataUrl);
+
+async function hashString(s: string): Promise<string> {
+  const data = new TextEncoder().encode(s);
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
   return Array.from(digest.slice(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export const IMAGE_REF = 'gelj-image:';
+/** Images not referred to by any record are moved to the trash after this time (another computer may be uploading a record that uses them). */
+export const ORPHAN_GRACE_MS = 24 * 3600 * 1000;
+
+/** The same experiment with every image (data URL) replaced by `fn(image)`. */
+async function mapImages(e: Experiment, fn: (image: string) => Promise<string>): Promise<Experiment> {
+  return {
+    ...e,
+    originalImage: await fn(e.originalImage),
+    image: await fn(e.image),
+    normalised: await Promise.all(e.normalised.map(async (n) => ({ ...n, image: await fn(n.image) }))),
+  };
 }
 
 /** A GelJ Web backup holding a single record: the content of a Drive record file. */
@@ -192,9 +232,66 @@ export async function syncOnce(local: LocalStore, drive: DriveClient, initial: S
     state.records = {};
   }
 
+  // Images in Drive by hash, and (built when first needed) the images this computer already has.
+  const images = new Map<string, RemoteImage>();
+  for (const im of await drive.listImages()) {
+    const prev = images.get(im.hash);
+    if (!prev || im.modifiedTime > prev.modifiedTime) images.set(im.hash, im);
+  }
+  let localImages: Map<string, string> | null = null;
+  const knownImage = async (hash: string): Promise<string | undefined> => {
+    if (!localImages) {
+      localImages = new Map();
+      for (const e of (await local.list('experiments')) as Experiment[]) await mapImages(e, async (im) => (localImages!.set(await imageHash(im), im), im));
+    }
+    return localImages.get(hash);
+  };
+
+  /** The record as written in Drive: experiment images are uploaded (if new) and replaced by references. */
+  const toRemote = async (kind: Kind, r: AnyRecord): Promise<{ record: AnyRecord; refs?: string[] }> => {
+    if (kind !== 'experiments') return { record: r };
+    const refs = new Set<string>();
+    const record = await mapImages(r as Experiment, async (im) => {
+      if (!im.startsWith('data:')) return im;
+      const hash = await imageHash(im);
+      if (!images.has(hash)) images.set(hash, await drive.uploadImage({ hash, folderId }, im));
+      refs.add(hash);
+      return IMAGE_REF + hash;
+    });
+    return { record, refs: [...refs] };
+  };
+  /** A downloaded record file with its image references resolved (from this computer when possible). */
+  const fromRemote = async (kind: Kind, rid: string, data: unknown): Promise<{ record: AnyRecord; refs?: string[] }> => {
+    if (kind !== 'experiments') return { record: unwrapRecord(kind, rid, data) };
+    const refs = new Set<string>();
+    const resolve = async (im: unknown) => {
+      if (typeof im !== 'string' || !im.startsWith(IMAGE_REF)) return im;
+      const hash = im.slice(IMAGE_REF.length);
+      refs.add(hash);
+      const known = await knownImage(hash);
+      if (known) return known;
+      const remoteImage = images.get(hash);
+      if (!remoteImage) throw new Error(`an image of the experiment (${hash}) is missing in Google Drive`);
+      const got = await drive.downloadImage(remoteImage.id);
+      localImages!.set(hash, got);
+      return got;
+    };
+    const b = data as { experiments?: Record<string, unknown>[] };
+    if (b && Array.isArray(b.experiments)) {
+      for (const e of b.experiments) {
+        if (!e || typeof e !== 'object') continue;
+        e.originalImage = await resolve(e.originalImage);
+        e.image = await resolve(e.image);
+        if (Array.isArray(e.normalised)) for (const n of e.normalised as Record<string, unknown>[]) if (n && typeof n === 'object') n.image = await resolve(n.image);
+      }
+    }
+    return { record: unwrapRecord(kind, rid, data), refs: [...refs] };
+  };
+
   const upload = async (kind: Kind, r: AnyRecord, localHash: string, fileId?: string) => {
-    const f = await drive.upload({ kind, rid: r.id, hash: localHash, name: recordName(kind, r), folderId, fileId }, JSON.stringify(wrapRecord(kind, r)));
-    state.records[key(kind, r.id)] = { fileId: f.id, localHash, remoteHash: f.hash };
+    const { record, refs } = await toRemote(kind, r);
+    const f = await drive.upload({ kind, rid: r.id, hash: localHash, name: recordName(kind, r), folderId, fileId }, JSON.stringify(wrapRecord(kind, record)));
+    state.records[key(kind, r.id)] = { fileId: f.id, localHash, remoteHash: f.hash, ...(refs ? { images: refs } : {}) };
     res.uploaded++;
   };
   /** The record was saved again while this sync was running: leave it for the next sync. */
@@ -203,18 +300,18 @@ export async function syncOnce(local: LocalStore, drive: DriveClient, initial: S
     return (cur ? await hashRecord(cur) : null) !== expected;
   };
   const download = async (kind: Kind, f: RemoteFile, expected: string | null): Promise<AnyRecord | null> => {
-    const r = unwrapRecord(kind, f.rid, await drive.download(f.id));
+    const { record: r, refs } = await fromRemote(kind, f.rid, await drive.download(f.id));
     if (await changedMeanwhile(kind, f.rid, expected)) return null;
     await local.put(kind, [r]);
-    state.records[key(kind, f.rid)] = { fileId: f.id, localHash: await hashRecord(r), remoteHash: f.hash };
+    state.records[key(kind, f.rid)] = { fileId: f.id, localHash: await hashRecord(r), remoteHash: f.hash, ...(refs ? { images: refs } : {}) };
     res.downloaded++;
     return r;
   };
   /** Both versions changed: true if they hold the same data once normalised (no real conflict). */
-  const sameContent = async (kind: Kind, r: AnyRecord, f: RemoteFile): Promise<{ same: boolean; remoteRecord: AnyRecord }> => {
-    const remoteRecord = unwrapRecord(kind, f.rid, await drive.download(f.id));
+  const sameContent = async (kind: Kind, r: AnyRecord, f: RemoteFile): Promise<{ same: boolean; remoteRecord: AnyRecord; refs?: string[] }> => {
+    const { record: remoteRecord, refs } = await fromRemote(kind, f.rid, await drive.download(f.id));
     const localNorm = unwrapRecord(kind, r.id, JSON.parse(JSON.stringify(wrapRecord(kind, r))));
-    return { same: canonicalJson(localNorm) === canonicalJson(remoteRecord), remoteRecord };
+    return { same: canonicalJson(localNorm) === canonicalJson(remoteRecord), remoteRecord, refs };
   };
 
   for (const kind of KINDS) {
@@ -262,8 +359,8 @@ export async function syncOnce(local: LocalStore, drive: DriveClient, initial: S
           if (!remoteChanged) await upload(kind, r, localHash!, f.id);
           else if (!localChanged) await download(kind, f, localHash);
           else {
-            const { same, remoteRecord } = await sameContent(kind, r, f);
-            if (same) state.records[k] = { fileId: f.id, localHash: localHash!, remoteHash: f.hash };
+            const { same, remoteRecord, refs } = await sameContent(kind, r, f);
+            if (same) state.records[k] = { fileId: f.id, localHash: localHash!, remoteHash: f.hash, ...(refs ? { images: refs } : {}) };
             else await resolveConflict(kind, r, remoteRecord, f, localHash!);
           }
         }
@@ -273,6 +370,18 @@ export async function syncOnce(local: LocalStore, drive: DriveClient, initial: S
         res.messages.push(`Skipped ${kind.replace(/s$/, '')} ${id}: ${(e as Error).message}`);
       }
       progress();
+    }
+  }
+
+  // Images no record refers to any more (experiment deleted, image replaced) go to the trash. Only when every
+  // record in Drive is known at its current version (so its images are known), and only after a grace time.
+  const fullyKnown = [...remote.values()].every((f) => state.records[key(f.kind, f.rid)]?.remoteHash === f.hash && state.records[key(f.kind, f.rid)]?.fileId === f.id);
+  if (fullyKnown) {
+    const used = new Set(Object.values(state.records).flatMap((s) => s.images ?? []));
+    const now = Date.now();
+    for (const im of images.values()) {
+      const t = Date.parse(im.modifiedTime);
+      if (!used.has(im.hash) && Number.isFinite(t) && now - t > ORPHAN_GRACE_MS) await drive.trash(im.id);
     }
   }
 

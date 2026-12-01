@@ -94,14 +94,35 @@ export function currentToken(): string | null {
   return t?.token ?? null;
 }
 
+/** Time (ms since epoch) when the current token expires, or 0 if there is none. */
+export function tokenExpiry(): number {
+  currentToken();
+  return memoryToken?.expires ?? 0;
+}
+
+const GIS = 'https://accounts.google.com/gsi/client';
+
+/** Loads Google sign-in ahead of time, so that a token can be requested right inside a click. */
+export function preloadSignIn(): Promise<void> {
+  return loadScript(GIS);
+}
+
 let client: TokenClient | null = null;
+let inflight: Promise<string> | null = null;
 
 /**
  * Asks Google for an access token. Must be called from a user gesture (click), because it may open a popup:
  * the consent screen the first time, and a short-lived window afterwards.
  */
-export async function requestToken(opts: { consent?: boolean; loginHint?: string } = {}): Promise<string> {
-  await loadScript('https://accounts.google.com/gsi/client');
+export function requestToken(opts: { consent?: boolean; loginHint?: string } = {}): Promise<string> {
+  // One request at a time: GIS has a single callback per client.
+  inflight ??= doRequestToken(opts).finally(() => (inflight = null));
+  return inflight;
+}
+
+async function doRequestToken(opts: { consent?: boolean; loginHint?: string }): Promise<string> {
+  // Already loaded (preloadSignIn): no await before requestAccessToken, so the popup opens within the click.
+  if (!window.google?.accounts?.oauth2) await loadScript(GIS);
   const oauth2 = window.google?.accounts?.oauth2;
   if (!oauth2) throw new Error('Google sign-in is not available.');
   return new Promise<string>((resolve, reject) => {
@@ -135,7 +156,7 @@ export async function revokeToken(): Promise<void> {
   writeToken(null);
   if (!t) return;
   try {
-    await loadScript('https://accounts.google.com/gsi/client');
+    await loadScript(GIS);
     await new Promise<void>((resolve) => window.google?.accounts?.oauth2.revoke(t, resolve) ?? resolve());
   } catch {
     // Offline: the token expires by itself within an hour; access can also be removed at myaccount.google.com.

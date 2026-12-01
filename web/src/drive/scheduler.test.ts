@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createScheduler } from './scheduler';
+import { createScheduler, renewalDue, RENEW_BEFORE_MS, RENEW_RETRY_MS } from './scheduler';
 
 describe('sync scheduler', () => {
   beforeEach(() => vi.useFakeTimers());
@@ -54,5 +54,20 @@ describe('sync scheduler', () => {
     await vi.advanceTimersByTimeAsync(100);
     await s.now();
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('token renewal on click', () => {
+  const base = { now: 1_000_000_000, lastFailure: 0, online: true, enabled: true };
+  it('renews only close to expiry (or after it), online and when enabled', () => {
+    expect(renewalDue({ ...base, expiry: base.now + RENEW_BEFORE_MS + 1 })).toBe(false);
+    expect(renewalDue({ ...base, expiry: base.now + RENEW_BEFORE_MS - 1 })).toBe(true);
+    expect(renewalDue({ ...base, expiry: 0 })).toBe(true);
+    expect(renewalDue({ ...base, expiry: 0, online: false })).toBe(false);
+    expect(renewalDue({ ...base, expiry: 0, enabled: false })).toBe(false);
+  });
+  it('does not insist after a cancelled or failed renewal', () => {
+    expect(renewalDue({ ...base, expiry: 0, lastFailure: base.now - 1000 })).toBe(false);
+    expect(renewalDue({ ...base, expiry: 0, lastFailure: base.now - RENEW_RETRY_MS - 1 })).toBe(true);
   });
 });

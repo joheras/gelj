@@ -1398,6 +1398,7 @@ body.report-open #root {
   .app-footer {
     display: none;
   }
+}
 
 .band-copy summary {
   cursor: pointer;

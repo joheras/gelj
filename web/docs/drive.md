@@ -55,9 +55,17 @@ about one hour; there is no refresh token and no client secret (both would need 
   Drive* — never for users who do not opt in.
 - The token is kept in `sessionStorage` (lost when the tab/app window closes), so reloading the page does
   not ask again within the hour.
-- When the token has expired, automatic syncs stop and the top-bar button shows *Sign in to sync*; one click
-  on *Sync now* gets a new token (usually a popup that closes by itself) and syncs. Browsers only allow the
-  popup from a click, so this cannot happen silently in the background.
+- **Renewal without asking.** Google gives a browser-only app no refresh token (it needs a client secret,
+  i.e. a server), and its sign-in window may only be opened from a user action. GelJ Web therefore renews the
+  token on the user's **next click anywhere in the app** once the token has less than 10 minutes left (or
+  has expired): since access was already granted, Google's window opens and closes by itself and syncing
+  continues; nobody has to press *Sync now*. The GIS script is preloaded for users who turned sync on, so the
+  request is made inside the click. Clicks on the gel canvas (editing lanes and bands) and inside dialogs are
+  not used. A cancelled or failed renewal is not retried for 10 minutes. The option *Keep syncing without
+  asking* in the Drive panel (on by default) turns this off; then *Sync now* renews the token by hand.
+- While nobody uses the app (no clicks) for more than an hour, changes made meanwhile on other computers are
+  not pulled; the first click catches up. Local changes cannot happen without clicks, so nothing local is
+  ever left unsent while the app is in use.
 - *Sign out* revokes the token (`google.accounts.oauth2.revoke`) and turns sync off. It deletes nothing,
   locally or in Drive; signing in again with the same account resumes incrementally.
 
@@ -69,15 +77,31 @@ My Drive/
     ├── experiment - Gel 12 - <id>.json         one file per record, appProperties
     ├── comparison - PFGE 2026 - <id>.json        {gelj: record, kind, rid, hash}
     ├── marker - …, lab - …, library - …
+    ├── image - <hash>.png                      experiment images (binary), appProperties {gelj: image, hash}
     └── Gel 12.gelj.json                        share files, appProperties {gelj: share}
 ```
 
 - **One file per record** (experiment, comparison, custom marker, laboratory, reference-library entry), so
-  only what changed is transferred. Experiments are the heavy ones (their greyscale PNG images are embedded).
+  only what changed is transferred.
+- **Images are separate binary files**, named by the hash of their content. In the experiment's JSON each
+  image (original, processed and every normalised lane image) is replaced by `gelj-image:<hash>`. So:
+  - an experiment's JSON is small (lanes, bands, metadata), and editing lanes, bands or metadata re-uploads
+    only that JSON, never the images;
+  - an image is uploaded once, as a binary PNG (a third smaller than the base64 text it was in the JSON),
+    and shared by every experiment that uses it (e.g. conflict copies);
+  - on download, images this computer already has (same hash) are taken from the local database instead of
+    being downloaded again;
+  - images that no record uses any more (deleted experiment, re-processed image) are moved to the Drive trash
+    by a later sync, but only after 24 hours (another computer may be uploading an experiment that uses
+    them) and only when every record in Drive is known at its current version.
+
+  An experiment whose image is missing in Drive is skipped with a note and retried on the next sync. Large
+  images use resumable uploads, so there is no size limit beyond the user's Drive quota.
 - Each file is a regular **GelJ Web backup** (`format: "gelj-web"`) holding just that record. Downloads go
   through the same validation as *Import* (`parseBackup` in `src/storage/backup.ts`), so a corrupt or
-  hand-edited file is rejected (and skipped, with a note) instead of breaking the local database, and any
-  file can also be downloaded and imported by hand. Everything a backup carries is synced, including
+  hand-edited file is rejected (and skipped, with a note) instead of breaking the local database. Record files
+  of markers, labs, comparisons and the library can be imported by hand; experiment files need their image
+  files, so to move experiments by hand use *Export* or the share files, which are self-contained. Everything a backup carries is synced, including
   user-defined lane fields (`laneFields`, `Lane.extra`), dendrogram colours of comparisons and the reference
   library; new fields added to records later are carried automatically as long as `parseBackup` keeps them.
 - `appProperties` (private to the app) identify the files: the record kind and id (`rid`) and a content
@@ -180,7 +204,7 @@ file from Drive and use *Import*.
 | `src/drive/auth.ts` | On-demand script loading, GIS token client, token storage and revocation. |
 | `src/drive/client.ts` | Drive API v3 over `fetch` (list, multipart/resumable upload, download, trash, permissions). |
 | `src/drive/sync.ts` | Sync algorithm on abstract `LocalStore` / `DriveClient` interfaces (unit-tested). |
-| `src/drive/scheduler.ts` | Debounced, non-overlapping sync runs (unit-tested). |
+| `src/drive/scheduler.ts` | Debounced, non-overlapping sync runs and when to renew the token on a click (unit-tested). |
 | `src/drive/service.ts` | State for the UI, sign-in/out, wiring to IndexedDB (`syncStore` in `db.ts`) and events. |
 | `src/drive/share.ts` | Share files, permissions, Picker, reading shared files. |
 | `src/ui/DrivePanel.tsx` | Top-bar button, Drive panel, share dialog, open-shared dialog. |
@@ -257,14 +281,18 @@ There is no Content-Security-Policy on the site today. If one is added, it must 
 Automated (`npm test`): `src/drive/sync.test.ts` runs the sync between several simulated computers
 sharing an in-memory Drive (first upload/download, incremental transfers, edits and deletions both ways,
 conflicts with copies, identical changes, delete-vs-edit, folder or files removed in Drive, malformed files,
-interrupted syncs, changes made during a download, pending counts, new record fields).
-`src/drive/scheduler.test.ts` covers debouncing, non-overlapping runs and retries.
+interrupted syncs, changes made during a download, pending counts, new record fields, images uploaded once
+and reused, unused images trashed after the grace time, missing images).
+`src/drive/scheduler.test.ts` covers debouncing, non-overlapping runs, retries and when a click renews the
+token.
 
 Needs a real Google account and client ID (not possible in development of this feature):
 
-- consent screen, sign-in popup, token expiry after an hour and *Sync now* re-authorisation, sign-out and
-  revocation;
-- real uploads (multipart, and resumable for experiments over 4 MB), listing by `appProperties`, trash;
+- consent screen, sign-in popup, token expiry after an hour, renewal on the next click (that Google's
+  window really closes by itself with `prompt: ''` and an already granted scope, in Chrome, Firefox, Safari
+  and the installed app) and *Sync now* re-authorisation, sign-out and revocation;
+- real uploads (multipart, and resumable for images over 4 MB), binary image upload and download
+  (`alt=media` with the right `Content-Type`), listing by `appProperties`, trash;
 - two browsers/computers on the same account; offline → online;
 - sharing by e-mail and by link, the e-mail Google sends, the recipient's Picker (in particular
   `setFileIds` preselecting the file of an `#open=` link, and picking a link-only file that is not in the
@@ -273,9 +301,9 @@ Needs a real Google account and client ID (not possible in development of this f
 
 ## Limitations and possible improvements
 
-- No background sync when the token has expired (needs a click); a backend with refresh tokens would
-  remove that, at the cost of having a server.
-- Experiment images are stored as data URLs inside the JSON; a very large gel can make one file several MB.
+- Without a server there is no refresh token: renewal needs a click (any click in the app, see
+  [Sign-in](#sign-in)), so an app left untouched for more than an hour does not pull remote changes until
+  the next click. Fully unattended sync would need a small token server holding a client secret.
 - Conflicts are resolved per record, not per field (two people editing different lanes of the same
   experiment get two copies).
 - Shared files are snapshots; live collaborative editing of one experiment is not supported.

@@ -1,10 +1,10 @@
 // Google Drive sync service: the state shown in the top bar, sign-in/out and when to sync. Nothing here runs
 // (and no Google script is loaded) unless Drive is configured at build time and the user has turned it on.
 import { onChange, syncStore } from '../storage/db';
-import { currentToken, dropToken, requestToken, revokeToken } from './auth';
+import { currentToken, dropToken, preloadSignIn, requestToken, revokeToken, tokenExpiry } from './auth';
 import { FetchDrive } from './client';
 import { driveEnabled } from './config';
-import { createScheduler, type Scheduler } from './scheduler';
+import { createScheduler, renewalDue, type Scheduler } from './scheduler';
 import { emptyState, isNetworkOrAuthError, pendingChanges, syncOnce, DriveError, type LocalStore, type SyncState } from './sync';
 
 export interface DriveStatus {
@@ -20,6 +20,8 @@ export interface DriveStatus {
   error: string | null;
   /** Recent notes (conflicts, skipped files), newest first. */
   log: { time: number; text: string }[];
+  /** Renew Google's access on the next click when it is about to expire (see startWatching). */
+  autoRenew: boolean;
 }
 
 const PREFS_KEY = 'gelj.drive';
@@ -31,6 +33,7 @@ interface Prefs {
   on: boolean;
   account: DriveStatus['account'];
   log: DriveStatus['log'];
+  autoRenew: boolean;
 }
 
 function load<T>(key: string, fallback: T): T {
@@ -48,7 +51,7 @@ function save(key: string, v: unknown) {
   }
 }
 
-const prefs: Prefs = load<Prefs>(PREFS_KEY, { on: false, account: null, log: [] });
+const prefs: Prefs = load<Prefs>(PREFS_KEY, { on: false, account: null, log: [], autoRenew: true });
 let syncState: SyncState = load<SyncState>(STATE_KEY, emptyState());
 
 let status: DriveStatus = {
@@ -60,6 +63,7 @@ let status: DriveStatus = {
   lastSync: syncState.lastSync,
   error: null,
   log: prefs.log,
+  autoRenew: prefs.autoRenew,
 };
 const listeners = new Set<() => void>();
 
@@ -77,7 +81,7 @@ export function getDriveStatus(): DriveStatus {
 }
 
 function savePrefs() {
-  save(PREFS_KEY, { on: status.on, account: status.account, log: status.log } satisfies Prefs);
+  save(PREFS_KEY, { on: status.on, account: status.account, log: status.log, autoRenew: status.autoRenew } satisfies Prefs);
 }
 
 function note(texts: string[]) {
@@ -180,7 +184,27 @@ function startWatching() {
   window.addEventListener('offline', offline);
   document.addEventListener('visibilitychange', visible);
   const interval = setInterval(() => s.poke(), PERIODIC_SYNC);
+
+  // Google gives the browser one-hour tokens and no refresh token (that would need a server), and its sign-in
+  // window may only be opened from a user action. So the token is renewed on the user's next click once it
+  // is about to expire: with the access already granted, Google's window opens and closes by itself, and
+  // syncing goes on without the user having to press "Sync now". Clicks on the gel canvas (editing) are left
+  // alone. The user can turn this off in the Drive panel.
+  if (status.autoRenew) void preloadSignIn().catch(() => {});
+  let lastFailure = 0;
+  const click = (e: MouseEvent) => {
+    if (!renewalDue({ now: Date.now(), expiry: tokenExpiry(), lastFailure, online: navigator.onLine, enabled: status.on && status.autoRenew })) return;
+    if (e.target instanceof Element && e.target.closest('canvas, .modal')) return;
+    requestToken({ loginHint: status.account?.email }).then(
+      () => s.now(),
+      () => {
+        lastFailure = Date.now();
+      },
+    );
+  };
+  window.addEventListener('click', click, true);
   stopWatching = () => {
+    window.removeEventListener('click', click, true);
     unsubscribe();
     window.removeEventListener('online', online);
     window.removeEventListener('offline', offline);
@@ -244,6 +268,12 @@ export async function signOut(): Promise<void> {
   await revokeToken();
   set({ on: false, account: null, phase: 'idle', pending: 0, error: null });
   savePrefs();
+}
+
+export function setAutoRenew(on: boolean) {
+  set({ autoRenew: on });
+  savePrefs();
+  if (on && status.on) void preloadSignIn().catch(() => {});
 }
 
 /** A valid token for the share/open dialogs, asking the user if needed (from a click). */

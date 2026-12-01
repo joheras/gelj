@@ -3,7 +3,7 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Experiment } from '../core/types';
 import { pickerEnabled } from '../drive/config';
-import { getDriveStatus, signIn, signOut, subscribeDrive, syncNow, type DriveStatus } from '../drive/service';
+import { getDriveStatus, setAutoRenew, signIn, signOut, subscribeDrive, syncNow, type DriveStatus } from '../drive/service';
 import { pickSharedFiles, readSharedFiles, shareExperiments, sharedFileFromHash, type ShareResult } from '../drive/share';
 import type { BackupContents } from '../storage/backup';
 import { importBackup } from '../storage/db';
@@ -156,7 +156,9 @@ function DriveDialog({ onClose, onOpenShared }: { onClose: () => void; onOpenSha
                   : d.phase === 'offline'
                     ? 'Offline — changes are kept here and sent when the connection returns'
                     : d.phase === 'needs-auth'
-                      ? 'Google sign-in expired — press Sync now to continue'
+                      ? d.autoRenew
+                        ? 'Google access expired — it is renewed on your next click in GelJ Web, or press Sync now'
+                        : 'Google access expired — press Sync now to continue'
                       : d.phase === 'error'
                         ? `Error: ${d.error}`
                         : 'Up to date'}
@@ -172,6 +174,15 @@ function DriveDialog({ onClose, onOpenShared }: { onClose: () => void; onOpenSha
             </tr>
           </tbody>
         </table>
+      )}
+      {d.on && (
+        <label className="row small" style={{ gap: 6, alignItems: 'flex-start' }}>
+          <input type="checkbox" checked={d.autoRenew} onChange={(e) => setAutoRenew(e.target.checked)} style={{ marginTop: 3 }} />
+          <span>
+            Keep syncing without asking: renew Google&apos;s access on my next click when it is about to expire (about once an hour a Google
+            window opens and closes by itself).
+          </span>
+        </label>
       )}
       {d.error && d.phase !== 'error' && <div className="alert error">{d.error}</div>}
       <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>

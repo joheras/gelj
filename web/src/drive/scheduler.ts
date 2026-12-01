@@ -56,3 +56,16 @@ export function createScheduler(run: () => Promise<void>, debounceMs: number): S
     },
   };
 }
+
+/** Renew the Google token this long before it expires, so syncing never stops while the app is in use. */
+export const RENEW_BEFORE_MS = 10 * 60 * 1000;
+/** After a failed or cancelled renewal, wait this long before trying again on a click. */
+export const RENEW_RETRY_MS = 10 * 60 * 1000;
+
+/**
+ * Whether a click should be used to renew the Google access token: Google only lets a page open its sign-in
+ * window from a user action, so renewal happens on the user's next click once the token is close to expiring.
+ */
+export function renewalDue(o: { now: number; expiry: number; lastFailure: number; online: boolean; enabled: boolean }): boolean {
+  return o.enabled && o.online && o.expiry - o.now < RENEW_BEFORE_MS && o.now - o.lastFailure > RENEW_RETRY_MS;
+}
