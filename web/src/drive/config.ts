@@ -3,7 +3,7 @@
 
 /** OAuth 2.0 client ID of the Google Cloud project (VITE_GOOGLE_CLIENT_ID). */
 export const GOOGLE_CLIENT_ID: string = (import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '').trim();
-/** Browser API key restricted to the Picker API (VITE_GOOGLE_API_KEY); needed only to open files shared by others. */
+/** Browser API key restricted to the Picker and Drive APIs (VITE_GOOGLE_API_KEY); needed only to open files shared by others. */
 export const GOOGLE_API_KEY: string = (import.meta.env.VITE_GOOGLE_API_KEY ?? '').trim();
 
 /**

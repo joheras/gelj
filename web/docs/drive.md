@@ -249,9 +249,11 @@ late 2026 ("Google Auth Platform").
 8. **API key** for the Picker: *APIs & Services → Credentials → Create credentials → API key*. Edit it:
    - *Application restrictions*: **Websites** → `https://joheras.github.io/*`, `http://localhost:5173/*`,
      `http://localhost:4173/*`.
-   - *API restrictions*: **Restrict key** → only **Google Picker API**.
+   - *API restrictions*: **Restrict key** → **Google Picker API** and **Google Drive API**. The Picker
+     itself calls the Drive API with this key to list the files; with the Picker API alone it shows
+     *"The API developer key is invalid"*.
    The key ends up in the public JavaScript (that is how Picker keys work); the restrictions are what
-   protect it.
+   protect it. Changes to a key can take a few minutes to apply.
 9. **GitHub**: repository *Settings → Secrets and variables → Actions → Variables* → *New repository
    variable*:
    - `GOOGLE_CLIENT_ID` = the client ID,
