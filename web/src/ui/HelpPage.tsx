@@ -163,6 +163,13 @@ export function HelpPage() {
                 again. Remove access in Google Drive.
               </li>
               <li>
+                <b>Shared with you</b> — while you are signed in, GelJ Web looks for experiments other people shared with you each time it syncs.
+                New ones light up the bell next to the cloud button; open it to <i>Import</i> them, <i>Open preview</i> first, or{' '}
+                <i>Dismiss</i> them (the file stays in Drive). Each share is announced once per Google account. Tick{' '}
+                <i>Also show a system notification</i> there to be told by your browser too. If a share does not appear, use the link in
+                Google&apos;s e-mail or <i>Find in Google Drive…</i>.
+              </li>
+              <li>
                 <b>Sign out</b> stops syncing and revokes GelJ Web&apos;s access; nothing is deleted in this browser or in Drive. You can also
                 remove access at <a href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer">myaccount.google.com</a>.
               </li>

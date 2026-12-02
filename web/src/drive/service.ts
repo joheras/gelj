@@ -4,6 +4,7 @@ import { onChange, syncStore } from '../storage/db';
 import { currentToken, dropToken, preloadSignIn, requestToken, revokeToken, tokenExpiry } from './auth';
 import { FetchDrive } from './client';
 import { driveEnabled } from './config';
+import { checkShares, describeShare, emptyInbox, markAllSeen, markShares, unseenShares, visibleShares, type InboxState, type SharedFile } from './inbox';
 import { createScheduler, renewalDue, type Scheduler } from './scheduler';
 import { emptyState, isNetworkOrAuthError, pendingChanges, syncOnce, DriveError, type LocalStore, type SyncState } from './sync';
 
@@ -22,10 +23,18 @@ export interface DriveStatus {
   log: { time: number; text: string }[];
   /** Renew Google's access on the next click when it is about to expire (see startWatching). */
   autoRenew: boolean;
+  /** Experiments others shared with this account through Drive, not dismissed or imported (newest first). */
+  shares: SharedFile[];
+  /** How many of them were not seen yet (the number on the top-bar indicator). */
+  unseenShares: number;
+  /** Also show a browser (system) notification for new shares; the user opted in. */
+  notifyShares: boolean;
 }
 
 const PREFS_KEY = 'gelj.drive';
 const STATE_KEY = 'gelj.drive.state';
+/** Shared-with-me inbox, by Google account (e-mail). */
+const INBOX_KEY = 'gelj.drive.inbox';
 const AUTO_SYNC_DELAY = 5000;
 const PERIODIC_SYNC = 5 * 60 * 1000;
 
@@ -34,6 +43,7 @@ interface Prefs {
   account: DriveStatus['account'];
   log: DriveStatus['log'];
   autoRenew: boolean;
+  notifyShares: boolean;
 }
 
 function load<T>(key: string, fallback: T): T {
@@ -51,8 +61,19 @@ function save(key: string, v: unknown) {
   }
 }
 
-const prefs: Prefs = load<Prefs>(PREFS_KEY, { on: false, account: null, log: [], autoRenew: true });
+const prefs: Prefs = load<Prefs>(PREFS_KEY, { on: false, account: null, log: [], autoRenew: true, notifyShares: false });
 let syncState: SyncState = load<SyncState>(STATE_KEY, emptyState());
+
+function loadInbox(account: string | null): InboxState {
+  if (!account) return emptyInbox();
+  const all = load<Record<string, InboxState>>(INBOX_KEY, {});
+  return all[account] ? { ...emptyInbox(account), ...all[account] } : emptyInbox(account);
+}
+function saveInbox(s: InboxState) {
+  if (!s.account) return;
+  save(INBOX_KEY, { ...load<Record<string, InboxState>>(INBOX_KEY, {}), [s.account]: s });
+}
+let inbox: InboxState = loadInbox(prefs.on ? (prefs.account?.email ?? null) : null);
 
 let status: DriveStatus = {
   available: driveEnabled(),
@@ -64,6 +85,9 @@ let status: DriveStatus = {
   error: null,
   log: prefs.log,
   autoRenew: prefs.autoRenew,
+  shares: visibleShares(inbox),
+  unseenShares: unseenShares(inbox),
+  notifyShares: prefs.notifyShares,
 };
 const listeners = new Set<() => void>();
 
@@ -81,7 +105,7 @@ export function getDriveStatus(): DriveStatus {
 }
 
 function savePrefs() {
-  save(PREFS_KEY, { on: status.on, account: status.account, log: status.log, autoRenew: status.autoRenew } satisfies Prefs);
+  save(PREFS_KEY, { on: status.on, account: status.account, log: status.log, autoRenew: status.autoRenew, notifyShares: status.notifyShares } satisfies Prefs);
 }
 
 function note(texts: string[]) {
@@ -106,6 +130,50 @@ async function token(): Promise<string> {
 }
 
 const drive = new FetchDrive(token);
+
+function setInbox(s: InboxState) {
+  inbox = s;
+  saveInbox(s);
+  set({ shares: visibleShares(s), unseenShares: unseenShares(s) });
+}
+
+/**
+ * Looks for experiments shared with this account (after each sync, so on sign-in, after local changes and
+ * every 5 minutes). Never fails the sync: if Drive refuses the listing the inbox simply stays as it was.
+ */
+async function refreshInbox(): Promise<void> {
+  const account = status.account?.email ?? null;
+  if (!account) return;
+  // Another tab may have checked (and announced) already: start from the saved state.
+  const current = loadInbox(account);
+  try {
+    const { state, fresh } = await checkShares(drive, current);
+    setInbox(state);
+    if (fresh.length) announce(fresh);
+  } catch (e) {
+    setInbox(current);
+    if (!isNetworkOrAuthError(e)) console.warn('Could not look for shared experiments:', e);
+  }
+}
+
+/** Browser notification for new shares, if the user opted in and allowed it. */
+function announce(fresh: SharedFile[]) {
+  if (!status.notifyShares || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  try {
+    const n = new Notification('GelJ Web', {
+      body: fresh.length === 1 ? describeShare(fresh[0]) : `${fresh.length} new shared experiment files:\n${fresh.map(describeShare).join('\n')}`,
+      icon: './icons/icon-192.png',
+      tag: 'gelj-shares',
+    });
+    n.onclick = () => {
+      window.focus();
+      window.dispatchEvent(new Event('gelj-open-shares'));
+      n.close();
+    };
+  } catch {
+    // Some browsers (Android) only allow notifications from a service worker; the top-bar indicator remains.
+  }
+}
 
 async function refreshPending() {
   if (!status.on) return;
@@ -144,6 +212,7 @@ async function runSync(): Promise<void> {
       note(res.messages);
       progressed = res.uploaded + res.downloaded + res.deletedLocal + res.deletedRemote > 0;
       set({ phase: 'idle', lastSync: syncState.lastSync });
+      await refreshInbox();
     } catch (e) {
       save(STATE_KEY, syncState);
       if (e instanceof DriveError && e.status === 401) {
@@ -203,8 +272,17 @@ function startWatching() {
     );
   };
   window.addEventListener('click', click, true);
+  // Another tab checked for shares, or the user dismissed one there.
+  const storage = (e: StorageEvent) => {
+    if (e.key === INBOX_KEY && status.account) {
+      inbox = loadInbox(status.account.email);
+      set({ shares: visibleShares(inbox), unseenShares: unseenShares(inbox) });
+    }
+  };
+  window.addEventListener('storage', storage);
   stopWatching = () => {
     window.removeEventListener('click', click, true);
+    window.removeEventListener('storage', storage);
     unsubscribe();
     window.removeEventListener('online', online);
     window.removeEventListener('offline', offline);
@@ -236,6 +314,7 @@ export async function signIn(): Promise<void> {
     }
     set({ on: true, account, phase: 'idle', lastSync: syncState.lastSync });
     savePrefs();
+    setInbox(loadInbox(account.email));
     startWatching();
     await scheduler?.now();
   } catch (e) {
@@ -268,6 +347,42 @@ export async function signOut(): Promise<void> {
   await revokeToken();
   set({ on: false, account: null, phase: 'idle', pending: 0, error: null });
   savePrefs();
+  // The account's inbox marks stay saved, so its shares are not announced again after signing in.
+  inbox = emptyInbox();
+  set({ shares: [], unseenShares: 0 });
+}
+
+/** The user opened the list of shared experiments: they are no longer counted as new. */
+export function sharesSeen() {
+  if (inbox.account && status.unseenShares) setInbox(markAllSeen(loadInbox(inbox.account)));
+}
+
+/** Hides shared files from the list for good (this account). */
+export function dismissShares(ids: string[]) {
+  if (inbox.account) setInbox(markShares(loadInbox(inbox.account), ids, 'dismissed'));
+}
+
+/** Records that shared files were imported (also those opened from a link), so they are not announced. */
+export function sharesImported(ids: string[]) {
+  if (inbox.account) setInbox(markShares(loadInbox(inbox.account), ids, 'imported'));
+}
+
+/** "Check now" in the shared-experiments list (from a click: may renew Google's access). */
+export async function checkSharesNow(): Promise<void> {
+  if (!status.on) return;
+  if (!currentToken()) await requestToken({ loginHint: status.account?.email });
+  await refreshInbox();
+}
+
+/** Opt in to (or out of) browser notifications for new shares. Must be called from a click. */
+export async function setNotifyShares(on: boolean): Promise<boolean> {
+  if (on && typeof Notification !== 'undefined' && Notification.permission !== 'granted') {
+    if ((await Notification.requestPermission()) !== 'granted') on = false;
+  }
+  if (typeof Notification === 'undefined') on = false;
+  set({ notifyShares: on });
+  savePrefs();
+  return on;
 }
 
 export function setAutoRenew(on: boolean) {

@@ -13,6 +13,7 @@ still no server: the browser talks directly to Google's APIs. Without a Google O
   - [Conflicts](#conflicts)
   - [Offline and queueing](#offline-and-queueing)
   - [Sharing](#sharing)
+  - [Shared-with-me notifications](#shared-with-me-notifications)
   - [Code](#code)
 - [Setup for the owner](#setup-for-the-owner)
 - [Testing](#testing)
@@ -198,6 +199,73 @@ synced to their own Drive.
 Without a Picker API key the *Open shared from Drive* button is hidden; recipients can still download the
 file from Drive and use *Import*.
 
+### Shared-with-me notifications
+
+A bell next to the Drive button (only while sync is on and an account is signed in) shows how many share
+files were shared with this account and not looked at yet. Its list says *"Ana shared Gel 12 (3 experiments)
+with you · date"* with **Import** (download, validate and import directly), **Open preview** (the open-shared
+dialog, with the file already read) and **Dismiss** (hide it; the file stays in Drive). Opening the list marks
+everything as seen; dismissed and imported files are never announced again. A file imported from an `#open=`
+link or the Picker is also marked imported. *Check now* lists again; *Find in Google Drive…* opens the Picker.
+An opt-in checkbox shows a browser notification (`Notification` API, permission asked on that click) for new
+shares.
+
+**Detection.** After every successful sync (so on sign-in, a few seconds after local changes, when the app
+returns to the foreground or comes back online, and every 5 minutes), inside the same Web Lock, GelJ Web calls
+
+```
+files.list  q = sharedWithMe and appProperties has { key='gelj' and value='share' } and trashed=false
+            fields = id, name, createdTime, sharedWithMeTime, appProperties, sharingUser, owners
+```
+
+Share files carry `appProperties` `{gelj: share, title, n}` (title truncated to Drive's 124-byte limit,
+number of experiments), so the list is shown without downloading anything. Older share files have no
+`title`/`n`; their file name is shown. A failed listing (offline, expired token, refused) never fails the
+sync: the last list is kept.
+
+**Dedup.** `src/drive/inbox.ts` (pure, unit-tested in `inbox.test.ts`) merges each listing into a state kept
+in `localStorage` (`gelj.drive.inbox`, by Google account e-mail): a mark per file id — `new` (counted on the
+bell), `seen`, `dismissed`, `imported` — and the last listing, so the list is also shown offline. Files no
+longer listed (unshared, trashed) are forgotten. Each tab re-reads the saved state before checking (inside the
+sync lock) and listens to `storage` events, so a share is announced, and a system notification shown, once.
+Signing out hides the bell but keeps the marks, so signing in again does not repeat old announcements.
+
+**What `drive.file` allows — to be confirmed with real accounts.** Google documents `drive.file` only as
+access to files "that you open with an app or that the user shares with an app while using the Google Picker
+API or the app's file picker" ([Choose Google Drive API scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth));
+it says nothing about files that *the same app* created in *another user's* Drive. `appProperties` are
+private to the Cloud project that wrote them, and both instances of GelJ Web are the same project, so two
+outcomes are possible:
+
+1. Drive returns the sharer's share files to the recipient's GelJ Web (created by the same app and readable by
+   the recipient): the bell works fully, before the recipient picks anything.
+2. Drive returns only files the recipient already opened with GelJ Web: the listing is empty for new shares,
+   nothing is announced and nothing breaks. Recipients keep the existing routes: Google's e-mail with the
+   `#open=` link (which now also marks the share as imported) or *Find in Google Drive…* (the Picker).
+
+If (2) is what Google does, the remaining options on non-sensitive scopes are a Drive UI integration (*Open
+with → GelJ Web*, which grants `drive.file` access to that file and opens the app with its id; it must be
+configured in the Cloud console's *Drive UI integration*), or relying on Google's own e-mail and Drive
+notifications. Restricted scopes (`drive.readonly`, `drive.metadata.readonly`) would allow listing but need
+Google's security assessment and are not used.
+
+**Experiment for the owner (two accounts: A shares, B receives).** If the app is still in *Testing*, both
+must be test users.
+
+1. In one browser profile, sign in to GelJ Web (production, or `npm run dev` with `web/.env.local`) with **A**,
+   then *Share* an experiment with **B**'s e-mail *without* ticking "anyone with the link". Share files made
+   before this version have no title or count; share a new one.
+2. In another browser profile, open GelJ Web and sign in with **B**, but do **not** open the link in Google's
+   e-mail. Wait for the first sync, or open the bell and press *Check now*.
+3. Outcome 1: the bell shows **1**, the list says *"A shared … with you"*, and *Open preview* shows the
+   experiment without Google's file picker. Outcome 2: the bell has no number and the list is empty.
+4. To see Google's raw answer: in B's tab open the developer tools → *Network*, filter `sharedWithMe`, and read
+   the response of the `files?q=sharedWithMe…` request (`"files": [ … ]` or `"files": []`).
+5. If outcome 1: *Import* it and check that it is not announced again after a reload; share a second
+   experiment from A and check that it appears within about 5 minutes (or on *Check now*); tick the system
+   notification option and share a third while B's window is in the background; *Dismiss* one and reload;
+   sign out and in again (nothing announced again); try the installed app.
+
 ### Code
 
 | File | Role |
@@ -209,7 +277,8 @@ file from Drive and use *Import*.
 | `src/drive/scheduler.ts` | Debounced, non-overlapping sync runs and when to renew the token on a click (unit-tested). |
 | `src/drive/service.ts` | State for the UI, sign-in/out, wiring to IndexedDB (`syncStore` in `db.ts`) and events. |
 | `src/drive/share.ts` | Share files, permissions, Picker, reading shared files. |
-| `src/ui/DrivePanel.tsx` | Top-bar button, Drive panel, share dialog, open-shared dialog. |
+| `src/drive/inbox.ts` | Shared-with-me notifications: which shares are new, seen, dismissed or imported (unit-tested). |
+| `src/ui/DrivePanel.tsx` | Top-bar button, Drive panel, share dialog, open-shared dialog, *Shared with you* bell and list. |
 | `public/privacy.html`, `public/terms.html` | Privacy policy and terms of use (static pages for the consent screen). |
 
 ## Setup for the owner
@@ -294,7 +363,9 @@ conflicts with copies, identical changes, delete-vs-edit, folder or files remove
 interrupted syncs, changes made during a download, pending counts, new record fields, images uploaded once
 and reused, unused images trashed after the grace time, missing images).
 `src/drive/scheduler.test.ts` covers debouncing, non-overlapping runs, retries and when a click renews the
-token.
+token. `src/drive/inbox.test.ts` covers the shared-with-me inbox with a fake Drive holding several people's
+share files (each share announced once and only to its recipients, seen/dismissed/imported marks, unshared
+files, failed and empty listings, titles within the `appProperties` limit).
 
 Needs a real Google account and client ID (not possible in development of this feature):
 
@@ -307,7 +378,10 @@ Needs a real Google account and client ID (not possible in development of this f
 - sharing by e-mail and by link, the e-mail Google sends, the recipient's Picker (in particular
   `setFileIds` preselecting the file of an `#open=` link, and picking a link-only file that is not in the
   recipient's *Shared with me*);
-- the installed (standalone) app: GIS popups in an installed PWA window.
+- the installed (standalone) app: GIS popups in an installed PWA window;
+- whether `files.list` with `sharedWithMe` returns the sharer's share files to the recipient under `drive.file`
+  (the experiment in [Shared-with-me notifications](#shared-with-me-notifications)), and the browser
+  notification in Chrome, Firefox, Safari and the installed app.
 
 ## Limitations and possible improvements
 

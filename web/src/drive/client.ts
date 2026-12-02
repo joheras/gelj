@@ -1,6 +1,7 @@
 // Google Drive API v3 over fetch (no Google client library). Implements the DriveClient used by the sync and
 // the calls needed to share experiments. With the drive.file scope these calls only see files created by
 // GelJ Web or opened with it through the Google Picker.
+import { shareTitleProperty, type ShareSource, type SharedFile } from './inbox';
 import { DriveError, KINDS, type DriveClient, type Kind, type RemoteFile, type RemoteImage } from './sync';
 
 const API = 'https://www.googleapis.com/drive/v3';
@@ -26,9 +27,12 @@ interface FileMeta {
   trashed?: boolean;
   appProperties?: Record<string, string>;
   webViewLink?: string;
+  sharedWithMeTime?: string;
+  sharingUser?: { displayName?: string; emailAddress?: string };
+  owners?: { displayName?: string; emailAddress?: string }[];
 }
 
-export class FetchDrive implements DriveClient {
+export class FetchDrive implements DriveClient, ShareSource {
   private readonly token: Token;
   constructor(token: Token) {
     this.token = token;
@@ -173,10 +177,40 @@ export class FetchDrive implements DriveClient {
     return { email: r.user.emailAddress, name: r.user.displayName };
   }
 
+  /**
+   * GelJ Web share files that other people shared with the user. With the drive.file scope Drive only returns
+   * files this app may see: whether that includes files GelJ Web created in the sharer's Drive, before the
+   * user picks them, is what docs/drive.md → "Shared-with-me notifications" tests. If not, the list is empty.
+   */
+  async listSharedWithMe(): Promise<SharedFile[]> {
+    const files = await this.list(
+      `sharedWithMe and appProperties has { key='gelj' and value='${SHARE}' } and trashed=false`,
+      'id,name,createdTime,sharedWithMeTime,appProperties,sharingUser(displayName,emailAddress),owners(displayName,emailAddress)',
+    );
+    return files.map((f) => {
+      const who = f.sharingUser ?? f.owners?.[0];
+      const n = Number(f.appProperties?.n);
+      return {
+        id: f.id,
+        name: f.name ?? 'Shared experiments',
+        title: f.appProperties?.title || (f.name ?? 'Shared experiments').replace(/\.gelj\.json$/i, ''),
+        count: Number.isFinite(n) && n > 0 ? n : null,
+        sharer: who ? { name: who.displayName ?? '', email: who.emailAddress ?? '' } : null,
+        time: f.sharedWithMeTime ?? f.createdTime ?? '',
+      };
+    });
+  }
+
   /** Creates a share file (a GelJ Web backup) in the GelJ Web folder. */
-  async createShareFile(folderId: string, name: string, content: string): Promise<{ id: string; webViewLink: string }> {
+  async createShareFile(folderId: string, name: string, content: string, info: { title: string; count: number }): Promise<{ id: string; webViewLink: string }> {
     const f = await this.uploadFile(
-      { name, parents: [folderId], mimeType: 'application/json', appProperties: { gelj: SHARE }, description: 'Experiments shared from GelJ Web. Open them in GelJ Web with "Open shared from Drive", or import this file.' },
+      {
+        name,
+        parents: [folderId],
+        mimeType: 'application/json',
+        appProperties: { gelj: SHARE, title: shareTitleProperty(info.title), n: String(info.count) },
+        description: 'Experiments shared from GelJ Web. Open them in GelJ Web with "Open shared from Drive", or import this file.',
+      },
       content,
       undefined,
       'id,webViewLink',

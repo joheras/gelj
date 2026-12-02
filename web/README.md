@@ -97,7 +97,8 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
 - **Google Drive sync and sharing** (optional): sign in with Google to keep experiments, comparisons,
   markers, labs and the reference library in a *GelJ Web* folder of your own Drive and in sync between
   computers (incremental, works offline and catches up later, conflicts keep both versions), and share
-  experiments with other people through Drive. Only the `drive.file` permission is used and there is still no
+  experiments with other people through Drive; experiments shared with you are announced by a bell in the top
+  bar (import, preview or dismiss; optional browser notification). Only the `drive.file` permission is used and there is still no
   server. Hidden unless the build has a Google OAuth client ID; see [docs/drive.md](docs/drive.md) for the
   design and the Google Cloud setup. [Privacy policy](public/privacy.html) and [terms of use](public/terms.html)
   are served at `privacy.html` and `terms.html`.
