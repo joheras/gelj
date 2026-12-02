@@ -2,8 +2,23 @@
 // that opens experiments shared by others. Everything renders nothing when Drive is not configured.
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Experiment } from '../core/types';
+import { currentToken } from '../drive/auth';
 import { pickerEnabled } from '../drive/config';
-import { getDriveStatus, setAutoRenew, signIn, signOut, subscribeDrive, syncNow, type DriveStatus } from '../drive/service';
+import { describeShare, type SharedFile } from '../drive/inbox';
+import {
+  checkSharesNow,
+  dismissShares,
+  getDriveStatus,
+  setAutoRenew,
+  setNotifyShares,
+  sharesImported,
+  sharesSeen,
+  signIn,
+  signOut,
+  subscribeDrive,
+  syncNow,
+  type DriveStatus,
+} from '../drive/service';
 import { pickSharedFiles, readLinkSharedFile, readSharedFiles, shareExperiments, sharedFileFromHash, type ShareResult } from '../drive/share';
 import type { BackupContents } from '../storage/backup';
 import { importBackup } from '../storage/db';
@@ -41,25 +56,57 @@ function CloudIcon() {
   );
 }
 
+function BellIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+    </svg>
+  );
+}
+
 /** Top-bar button with the sync state; opens the Drive panel. Also handles `#open=<file>` share links. */
 export function DriveButton({ notify }: { notify: (msg: string) => void }) {
   const d = useDrive();
   const [open, setOpen] = useState(false);
-  const [shared, setShared] = useState<string | null>(() => sharedFileFromHash());
+  const [inbox, setInbox] = useState(false);
+  const [shared, setShared] = useState<{ id: string; name?: string } | null>(() => {
+    const id = sharedFileFromHash();
+    return id ? { id } : null;
+  });
 
   useEffect(() => {
     const h = () => {
       const id = sharedFileFromHash();
-      if (id) setShared(id);
+      if (id) setShared({ id });
     };
+    const shares = () => setInbox(true);
     window.addEventListener('hashchange', h);
-    return () => window.removeEventListener('hashchange', h);
+    window.addEventListener('gelj-open-shares', shares);
+    return () => {
+      window.removeEventListener('hashchange', h);
+      window.removeEventListener('gelj-open-shares', shares);
+    };
   }, []);
 
   if (!d.available) return null;
   const l = label(d);
   return (
     <>
+      {d.on && d.account && (
+        <button
+          className={`small shares-button ${d.unseenShares ? 'unseen' : ''}`}
+          onClick={() => {
+            setInbox(true);
+            sharesSeen();
+          }}
+          title={d.unseenShares ? `${d.unseenShares} new experiment file(s) shared with you` : 'Experiments shared with you'}
+          aria-label={d.unseenShares ? `${d.unseenShares} new shared with you` : 'Shared with you'}
+        >
+          <BellIcon />
+          {d.unseenShares > 0 && <span className="shares-badge">{d.unseenShares}</span>}
+        </button>
+      )}
       <button className={`small drive-button ${l.tone}`} onClick={() => setOpen(true)} title="Google Drive sync and sharing">
         <CloudIcon />
         <span className="drive-label">{l.text}</span>
@@ -69,13 +116,28 @@ export function DriveButton({ notify }: { notify: (msg: string) => void }) {
           onClose={() => setOpen(false)}
           onOpenShared={() => {
             setOpen(false);
-            setShared('');
+            setShared({ id: '' });
+          }}
+        />
+      )}
+      {inbox && (
+        <SharesDialog
+          notify={notify}
+          onClose={() => setInbox(false)}
+          onPreview={(f) => {
+            setInbox(false);
+            setShared({ id: f.id, name: f.name });
+          }}
+          onBrowse={() => {
+            setInbox(false);
+            setShared({ id: '' });
           }}
         />
       )}
       {shared !== null && (
         <OpenSharedDialog
-          fileId={shared || null}
+          fileId={shared.id || null}
+          fileName={shared.name}
           notify={notify}
           onClose={() => {
             setShared(null);
@@ -353,31 +415,44 @@ export function ShareDialog({ experiments, initial, onClose, notify }: { experim
 }
 
 /** Opens experiments shared through Drive (from a share link or the Drive panel) and imports them. */
-function OpenSharedDialog({ fileId, onClose, notify }: { fileId: string | null; onClose: () => void; notify: (m: string) => void }) {
+function OpenSharedDialog({ fileId, fileName, onClose, notify }: { fileId: string | null; fileName?: string; onClose: () => void; notify: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [files, setFiles] = useState<{ name: string; contents: BackupContents; data: unknown }[] | null>(null);
+  const [files, setFiles] = useState<{ id: string; name: string; contents: BackupContents; data: unknown }[] | null>(null);
 
-  // A file shared with anyone with the link opens directly, without signing in or the Picker.
+  // A file shared with anyone with the link opens directly, without signing in or the Picker; so does one
+  // GelJ Web can already read with the user's token (listed under "Shared with you", or picked before).
   const [checking, setChecking] = useState(!!fileId && pickerEnabled());
   useEffect(() => {
     if (!fileId || !pickerEnabled()) return;
     let cancelled = false;
-    readLinkSharedFile(fileId)
+    const open = async () => {
+      const link = await readLinkSharedFile(fileId);
+      if (link) return { id: fileId, ...link };
+      if (!currentToken()) return null;
+      try {
+        return { id: fileId, ...(await readSharedFiles([{ id: fileId, name: fileName ?? 'Shared file' }]))[0] };
+      } catch (e) {
+        // No access yet (404/403): the Picker grants it. A file that is not a GelJ Web backup is reported.
+        if (/^Google Drive:/.test((e as Error).message)) return null;
+        throw e;
+      }
+    };
+    open()
       .then((f) => !cancelled && f && setFiles([f]))
       .catch((e: Error) => !cancelled && setError(e.message))
       .finally(() => !cancelled && setChecking(false));
     return () => {
       cancelled = true;
     };
-  }, [fileId]);
+  }, [fileId, fileName]);
 
   const pick = async () => {
     setBusy(true);
     setError(null);
     try {
       const docs = await pickSharedFiles(fileId);
-      if (docs.length) setFiles(await readSharedFiles(docs));
+      if (docs.length) setFiles((await readSharedFiles(docs)).map((f, i) => ({ id: docs[i].id, ...f })));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -391,6 +466,7 @@ function OpenSharedDialog({ fileId, onClose, notify }: { fileId: string | null; 
     try {
       let n = 0;
       for (const f of files) n += (await importBackup(f.data)).experiments;
+      sharesImported(files.map((f) => f.id));
       notify(`Imported ${n} shared experiment${n === 1 ? '' : 's'}.`);
       onClose();
     } catch (e) {
@@ -448,6 +524,102 @@ function OpenSharedDialog({ fileId, onClose, notify }: { fileId: string | null; 
               {busy ? 'Opening…' : 'Choose in Google Drive…'}
             </button>
           ))}
+      </div>
+    </Modal>
+  );
+}
+
+/** "Shared with you": GelJ Web share files other people shared with this Google account. */
+function SharesDialog({ onClose, onPreview, onBrowse, notify }: { onClose: () => void; onPreview: (f: SharedFile) => void; onBrowse: () => void; notify: (m: string) => void }) {
+  const d = useDrive();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Shares that arrive while the list is open are seen at once.
+  useEffect(() => {
+    if (d.unseenShares) sharesSeen();
+  }, [d.unseenShares]);
+
+  const run = (key: string, fn: () => Promise<void>) => async () => {
+    setBusy(key);
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const doImport = (f: SharedFile) =>
+    run(f.id, async () => {
+      if (!navigator.onLine) throw new Error('You are offline: connect to the internet to import it.');
+      const [file] = await readSharedFiles([{ id: f.id, name: f.name }]);
+      const n = (await importBackup(file.data)).experiments;
+      sharesImported([f.id]);
+      notify(`Imported ${n} shared experiment${n === 1 ? '' : 's'} from ${f.sharer?.name || f.sharer?.email || 'Drive'}.`);
+    });
+
+  return (
+    <Modal title="Shared with you" onClose={onClose} busy={!!busy}>
+      {d.shares.length === 0 ? (
+        <p style={{ margin: 0 }}>No new experiments shared with you.</p>
+      ) : (
+        <ul className="shares-list">
+          {d.shares.map((f) => (
+            <li key={f.id}>
+              <div>
+                {describeShare(f)}
+                {f.time && <span className="muted small"> · {new Date(f.time).toLocaleDateString()}</span>}
+              </div>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <button className="small primary" disabled={!!busy} onClick={doImport(f)}>
+                  {busy === f.id ? 'Importing…' : 'Import'}
+                </button>
+                <button className="small" disabled={!!busy} onClick={() => onPreview(f)}>
+                  Open preview
+                </button>
+                <button className="small" disabled={!!busy} onClick={() => dismissShares([f.id])} title="Hide it from this list; the file stays in Drive">
+                  Dismiss
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="small muted" style={{ margin: 0 }}>
+        GelJ Web looks for shared experiment files each time it syncs (about every 5 minutes while it is open)
+        {d.shares.length === 0 ? '. A file shared with you may not show up here if Google Drive does not let GelJ Web see it yet: open the link in the e-mail Google sent you, or find it in Google Drive' : ''}.
+      </p>
+      {typeof Notification !== 'undefined' && (
+        <label className="row small" style={{ gap: 6 }}>
+          <input
+            type="checkbox"
+            checked={d.notifyShares}
+            onChange={(e) => {
+              void setNotifyShares(e.target.checked).then((on) => {
+                if (e.target.checked && !on) setError('The browser did not allow notifications. Allow them in the site settings to use this option.');
+              });
+            }}
+          />
+          Also show a system notification when someone shares experiments with me
+        </label>
+      )}
+      {error && <div className="alert error">{error}</div>}
+      <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <button disabled={!!busy || !navigator.onLine} onClick={run('check', checkSharesNow)}>
+          {busy === 'check' ? 'Checking…' : 'Check now'}
+        </button>
+        {pickerEnabled() && (
+          <button disabled={!!busy} onClick={onBrowse} title="Pick a shared file in Google Drive">
+            Find in Google Drive…
+          </button>
+        )}
+        <span className="spacer" />
+        <button onClick={onClose} disabled={!!busy}>
+          Close
+        </button>
       </div>
     </Modal>
   );

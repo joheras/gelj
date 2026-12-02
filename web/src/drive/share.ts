@@ -45,7 +45,10 @@ export async function shareExperiments(req: ShareRequest): Promise<ShareResult> 
   await ensureToken();
   const backup: Backup = await exportBackup(req.experimentIds);
   const folder = await ensureFolder();
-  const f = await driveClient.createShareFile(folder, shareFileName(req.title), JSON.stringify(backup));
+  const f = await driveClient.createShareFile(folder, shareFileName(req.title), JSON.stringify(backup), {
+    title: req.title,
+    count: backup.experiments.length,
+  });
   const appLink = openLink(f.id);
   const message = `${req.message.trim() ? `${req.message.trim()}\n\n` : ''}Open it in GelJ Web: ${appLink}`;
   for (const email of req.emails) await driveClient.addReader(f.id, { email, message });
