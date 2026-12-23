@@ -8,3 +8,7 @@
 # Local logs and tooling
 *.log
 /.claude/
+
+# Local files, not for the repository
+/rebionumerics.zip
+/TODO.txt
