@@ -197,3 +197,13 @@ export function rowProfile(img: GrayImage, r: Rect, signal: (v: number) => numbe
 export function signalFn(darkBackground: boolean): (v: number) => number {
   return darkBackground ? (v) => v : (v) => 255 - v;
 }
+
+/** Whether the background is dark (bright bands): bands cover little of a gel, so the median pixel is background. */
+export function looksDark(img: GrayImage): boolean {
+  const counts = new Array<number>(256).fill(0);
+  for (const v of img.data) counts[v]++;
+  let seen = 0;
+  let median = 0;
+  while (median < 255 && (seen += counts[median]) < img.data.length / 2) median++;
+  return median < 128;
+}

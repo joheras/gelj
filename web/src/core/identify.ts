@@ -1,7 +1,9 @@
 // Identification against a reference library: ranks library lanes by their similarity to a query lane
 // (as GelJ desktop's similarity search, BioNumerics identification or CLIQS reference libraries).
-import { isCoefficient, laneDistance, mwTolerance, type ComparableLane } from './similarity';
-import type { SimilarityMethod } from './types';
+import { csvCell } from './csv';
+import { isCoefficient, laneDistance, type ComparableLane } from './similarity';
+import { absoluteTolerance } from './tolerance';
+import type { SimilarityMethod, ToleranceMode } from './types';
 
 /** A lane of a complete experiment kept in the reference library under a type name. */
 export interface LibraryEntry {
@@ -15,8 +17,10 @@ export interface LibraryEntry {
 
 export interface IdentifySettings {
   similarity: SimilarityMethod;
-  /** Band tolerance, as a percentage of the molecular-weight range of the query and the library. */
+  /** Band tolerance, in % (see `toleranceMode`). */
   tolerance: number;
+  /** Meaning of the tolerance (the lanes must be prepared for it, see `comparable`); absent = 'range'. */
+  toleranceMode?: ToleranceMode;
   /** Minimum similarity (%) for coefficients, maximum distance otherwise; null = no cut-off. */
   cutoff: number | null;
 }
@@ -48,7 +52,7 @@ export interface Hit<T> extends Reference<T> {
 export interface Identification<T> {
   /** Library entries sorted from the closest to the farthest. */
   hits: Hit<T>[];
-  /** Absolute band tolerance (molecular-weight units) used. */
+  /** Absolute band tolerance used, in the units of the coordinate matched. */
   tolerance: number;
   coefficient: boolean;
 }
@@ -96,14 +100,14 @@ function passesCutoff(distance: number, coefficient: boolean, cutoff: number | n
  */
 export function identify<T>(query: ComparableLane, refs: Reference<T>[], settings: IdentifySettings): Identification<T> {
   const coefficient = isCoefficient(settings.similarity);
-  const tolerance = mwTolerance([query, ...refs.map((r) => r.lane)], settings.tolerance);
+  const tolerance = absoluteTolerance(settings.toleranceMode ?? 'range', [query, ...refs.map((r) => r.lane)], settings.tolerance);
   const hits = refs.map((r) => {
     const distance = laneDistance(settings.similarity, query, r.lane, tolerance);
     return {
       ...r,
       distance,
       similarity: coefficient ? 100 * (1 - distance) : null,
-      bands: pairBands(query.mw, r.lane.mw, tolerance),
+      bands: pairBands(query.match ?? query.mw, r.lane.match ?? r.lane.mw, tolerance),
       passes: passesCutoff(distance, coefficient, settings.cutoff),
     };
   });
@@ -138,7 +142,7 @@ export function formatScore(h: Pick<Hit<unknown>, 'distance' | 'similarity'>): s
   return h.similarity !== null ? `${h.similarity.toFixed(1)}%` : h.distance.toPrecision(3);
 }
 
-const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
+const q = csvCell;
 const mw = (v: number) => (Number.isFinite(v) ? String(Number(v.toPrecision(4))) : '');
 
 export interface IdentifiedLane<T> {

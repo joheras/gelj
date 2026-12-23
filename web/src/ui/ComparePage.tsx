@@ -1,23 +1,38 @@
+import { csvCell } from '../core/csv';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { bandMatrixCsv, bandMatrixNexus, matchBands, type BandMatching } from '../core/bandmatch';
+import { bandMatrixCsv, bandMatrixNexus, type BandMatching } from '../core/bandmatch';
 import { Bootstrap, bootstrapData } from '../core/bootstrap';
-import { cluster, copheneticCorrelation, leafOrder, LINKAGES, toNewick, type ClusterNode } from '../core/cluster';
+import { cluster, copheneticCorrelation, dependsOnOrder, leafOrder, LINKAGES, toNewick, type ClusterNode } from '../core/cluster';
 import { rotate90 } from '../core/image';
 import { extraFieldsOf, extraKey, extraName, extraValue, laneSearchText } from '../core/lanefields';
-import { distanceMatrix, isBandBased, isCoefficient, mwTolerance, SIMILARITY_METHODS } from '../core/similarity';
-import type { Comparison, Experiment, Lab, Lane, Linkage, Marker, NormalisedLane, OutputMode, SimilarityMethod } from '../core/types';
+import { distanceMatrix, isBandBased, isCoefficient, SIMILARITY_METHODS } from '../core/similarity';
+import {
+  absoluteTolerance,
+  classDistances,
+  comparable,
+  laneClasses,
+  largestDifference,
+  suggestTolerance,
+  toleranceProblem,
+  toleranceSuffix,
+  toleranceText,
+  type Tolerance,
+} from '../core/tolerance';
+import type { Comparison, Experiment, Lab, Lane, Linkage, Marker, NormalisedLane, OutputMode, SimilarityMethod, ToleranceMode } from '../core/types';
 import { uid } from '../core/uid';
-import { deleteComparison, listComparisons, saveComparison } from '../storage/db';
+import { onChange, deleteComparison, listComparisons, saveComparison } from '../storage/db';
 import { cutTree, similarityToHeight } from '../core/treecut';
 import { isoDate } from '../core/expsearch';
 import { clusterColour, contrastText, DEFAULT_COLOURS, sameColours, type DendroColours } from '../core/palette';
 import { ColourEditor } from './ColourEditor';
+import { calibrationWarning } from './calibrations';
 import { ExperimentPicker, type PickerExperiment } from './ExperimentPicker';
 import { Dendrogram, type DendroCut, type DendroLeaf } from './Dendrogram';
 import { svgToPngBlob, svgToString } from './svgexport';
 import { ComparisonReport } from './ComparisonReport';
 import { dataURLToGray, downloadBlob, downloadText, grayToPng, safeFilename } from './imageio';
 import { OptimisePanel } from './OptimisePanel';
+import { ToleranceField } from './ToleranceField';
 
 type Field = Comparison['fields'][number];
 
@@ -56,17 +71,29 @@ interface Result {
   coefficient: boolean;
   cophenetic: number;
   tolerance: number;
+  toleranceMode: ToleranceMode;
+  /** The similarities were computed from the band classes. */
+  bandClasses: boolean;
+  /** Largest difference between the distances and those of the band classes (band-based measures). */
+  classGap: number;
   /** Absolute optimisation (maximum shift between two lanes), 0 = none. */
   optimisation: number;
   leaves: DendroLeaf[];
   headers: string[];
   names: string[];
-  /** Tolerance as entered (% of the molecular-weight range). */
+  /** Tolerance as entered (%). */
   tolerancePercent: number;
   output: OutputMode;
   similarity: SimilarityMethod;
   linkage: Linkage;
   matching: BandMatching;
+  /** Optimisation as entered (%). */
+  optimisationPercent: number;
+  fields: Field[];
+  /** Names of the chosen lanes left out because they have no bands. */
+  empty: string[];
+  /** The dendrogram is one of several possible ones (tied distances). */
+  ties: boolean;
 }
 
 const BOOTSTRAP_BATCH = 5;
@@ -123,7 +150,9 @@ export function ComparePage({
   const [showRefs, setShowRefs] = useState(false);
   const [similarity, setSimilarity] = useState<SimilarityMethod>('Dice');
   const [linkage, setLinkage] = useState<Linkage>('UPGMA');
-  const [tolerance, setTolerance] = useState(1);
+  /** Tolerance chosen by the user or read from a saved comparison; null = the one proposed for the selected lanes. */
+  const [ownTolerance, setOwnTolerance] = useState<Tolerance | null>(null);
+  const [bandClasses, setBandClasses] = useState(false);
   const [optimisation, setOptimisation] = useState(0);
   const [optimising, setOptimising] = useState(false);
   const [output, setOutput] = useState<OutputMode>('dendrogram+images+bands');
@@ -148,7 +177,9 @@ export function ComparePage({
   const svgRef = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
-    listComparisons().then(setSaved);
+    const load = () => void listComparisons().then(setSaved, () => {});
+    load();
+    return onChange(load);
   }, []);
 
   const pickerExperiments = useMemo<PickerExperiment[]>(() => {
@@ -188,25 +219,32 @@ export function ComparePage({
       return n;
     });
 
-  const markersUsed = new Set(entries.filter((e) => selected.has(e.key) && !e.exp.bandTable).map((e) => e.exp.markerId));
   // Lanes imported from band tables have band values but no densitometric curve.
   const selectedEntries = entries.filter((e) => selected.has(e.key));
+  const { value: tolerance, mode: toleranceMode } = ownTolerance ?? suggestTolerance(selectedEntries, markers);
   const bandOnly = selectedEntries.filter((e) => e.norm.profile.length === 0).length;
+  const calibrations = calibrationWarning(selectedEntries.map((e) => e.exp), isBandBased(similarity));
+  const problem = isBandBased(similarity) ? toleranceProblem(toleranceMode, selectedEntries, markers) : null;
   const positionValues = selectedEntries.filter((e) => e.exp.bandTable?.values === 'position').length;
 
   const run = async (opts?: Partial<Comparison>) => {
     setError(null);
     const sim = opts?.similarity ?? similarity;
     const link = opts?.linkage ?? linkage;
-    const tol = opts?.tolerance ?? tolerance;
-    const opt = opts?.optimisation ?? optimisation;
+    let tol = opts?.tolerance ?? tolerance;
+    let mode = opts?.toleranceMode ?? toleranceMode;
+    const classes = isBandBased(sim) && (opts?.bandClasses ?? bandClasses);
+    // Band classes are common to all the lanes: there is no pair of lanes to shift.
+    const opt = classes ? 0 : (opts?.optimisation ?? optimisation);
     const out = opts?.output ?? output;
     const flds = opts?.fields ?? fields;
     const cut = opts ? opts.cutoff : cutOn ? cutoff : null;
     const keys = opts?.laneRefs ? new Set(opts.laneRefs) : selected;
-    const chosen = entries.filter((e) => keys.has(e.key));
+    const all = entries.filter((e) => keys.has(e.key));
+    // Without bands there is nothing to compare: two failed lanes are not two identical ones.
+    const chosen = isBandBased(sim) ? all.filter((e) => e.norm.mw.length > 0) : all;
     if (chosen.length < 2) {
-      setError('Select at least two lanes.');
+      setError(all.length < 2 ? 'Select at least two lanes.' : 'Select at least two lanes with bands.');
       return;
     }
     const noCurve = chosen.filter((e) => e.norm.profile.length === 0).length;
@@ -216,12 +254,21 @@ export function ComparePage({
       );
       return;
     }
+    const refused = toleranceProblem(mode, chosen, markers);
+    // Curve-based measures only use the tolerance for the band matrix, and its field is hidden.
+    if (refused && !isBandBased(sim)) ({ value: tol, mode } = suggestTolerance(chosen, markers));
+    else if (refused) {
+      setError(refused);
+      return;
+    }
     setRunning(true);
     try {
-      const lanes = chosen.map((e) => ({ mw: e.norm.mw, profile: e.norm.profile }));
-      const tolAbs = mwTolerance(lanes, tol);
-      const optAbs = mwTolerance(lanes, opt);
-      const dist = distanceMatrix(sim, lanes, tolAbs, optAbs);
+      const lanes = chosen.map((e) => comparable(mode, e));
+      const tolAbs = absoluteTolerance(mode, lanes, tol);
+      const optAbs = absoluteTolerance(mode, lanes, opt);
+      const matching = laneClasses(lanes, tolAbs);
+      const byClass = isBandBased(sim) ? classDistances(sim, matching.matrix) : null;
+      const dist = classes && byClass ? byClass : distanceMatrix(sim, lanes, tolAbs, optAbs);
       const tree = cluster(dist, link);
       const withImages = out === 'dendrogram+images+bands' || out === 'dendrogram+images';
       const images = withImages ? await Promise.all(chosen.map((e) => rotatedLaneImage(e.norm))) : [];
@@ -231,7 +278,7 @@ export function ComparePage({
         positions: e.norm.positions.map((p) => p / e.norm.height),
       }));
       const headers = flds.map((f) => FIELDS.find(([k]) => k === f)?.[1] ?? extraName(f) ?? f);
-      const tolText = isBandBased(sim) ? ` (tol. ${tol}%${opt > 0 ? `, opt. ${opt}%` : ''})` : '';
+      const tolText = isBandBased(sim) ? ` (tol. ${tol}%${toleranceSuffix(mode)}${opt > 0 ? `, opt. ${opt}%` : ''}${classes ? ', band classes' : ''})` : '';
       bootToken.current++;
       setSupport(null);
       setBootProgress(null);
@@ -253,6 +300,9 @@ export function ComparePage({
         coefficient: isCoefficient(sim),
         cophenetic: copheneticCorrelation(dist, tree),
         tolerance: tolAbs,
+        toleranceMode: mode,
+        bandClasses: classes,
+        classGap: byClass ? largestDifference(dist, byClass) : 0,
         optimisation: isBandBased(sim) ? optAbs : 0,
         leaves,
         headers,
@@ -261,7 +311,11 @@ export function ComparePage({
         output: out,
         similarity: sim,
         linkage: link,
-        matching: matchBands(lanes.map((l) => l.mw), tolAbs),
+        matching,
+        optimisationPercent: opt,
+        fields: flds,
+        empty: all.filter((e) => !chosen.includes(e)).map((e) => `${e.exp.name} ${e.lane.name}`),
+        ties: dependsOnOrder(dist, tree, link),
       });
     } catch (e) {
       setError((e as Error).message);
@@ -273,14 +327,17 @@ export function ComparePage({
   const load = (c: Comparison) => {
     setSimilarity(c.similarity);
     setLinkage(c.linkage);
-    setTolerance(c.tolerance);
-    setOptimisation(c.optimisation ?? 0);
+    // Fields that did not exist when the comparison was saved: it is computed as it was then.
+    const old = { optimisation: 0, toleranceMode: 'range' as const, bandClasses: false, ...c };
+    setOptimisation(old.optimisation);
+    setOwnTolerance({ value: c.tolerance, mode: old.toleranceMode });
+    setBandClasses(old.bandClasses);
     setOutput(c.output);
     setFields(c.fields);
     setSelected(new Set(c.laneRefs));
     setColours(c.colours ?? DEFAULT_COLOURS);
     setOpened(c);
-    run(c);
+    run(old);
   };
 
   const save = async () => {
@@ -290,17 +347,22 @@ export function ComparePage({
     );
     if (!name) return;
     const update = opened && saved.some((x) => x.id === opened.id) && name === opened.name;
+    const opt = result?.optimisationPercent ?? optimisation;
+    const mode = result?.toleranceMode ?? toleranceMode;
     const c: Comparison = {
       id: update ? opened.id : uid(),
       name,
       createdAt: update ? opened.createdAt : Date.now(),
       laneRefs: result ? result.entries.map((e) => e.key) : [...selected],
-      similarity,
-      linkage,
-      tolerance,
-      ...(optimisation > 0 ? { optimisation } : {}),
-      output,
-      fields,
+      // The comparison on screen, whatever the form says now.
+      similarity: result?.similarity ?? similarity,
+      linkage: result?.linkage ?? linkage,
+      tolerance: result?.tolerancePercent ?? tolerance,
+      ...(mode !== 'range' ? { toleranceMode: mode } : {}),
+      ...((result?.bandClasses ?? bandClasses) ? { bandClasses: true } : {}),
+      ...(opt > 0 ? { optimisation: opt } : {}),
+      output: result?.output ?? output,
+      fields: result?.fields ?? fields,
       comments: '',
       cutoff: cutOn ? cutoff : null,
       ...(sameColours(colours, DEFAULT_COLOURS) ? {} : { colours }),
@@ -309,6 +371,20 @@ export function ComparePage({
     setOpened(c);
     setSaved(await listComparisons());
   };
+
+  /** The settings or the lanes were changed after the comparison on screen was computed. */
+  const stale =
+    !!result &&
+    (result.similarity !== similarity ||
+      result.linkage !== linkage ||
+      (isBandBased(similarity) && (result.tolerancePercent !== tolerance ||
+          result.toleranceMode !== toleranceMode ||
+          result.bandClasses !== bandClasses ||
+          result.optimisationPercent !== (bandClasses ? 0 : optimisation))) ||
+      result.output !== output ||
+      result.fields.join('\n') !== fields.join('\n') ||
+      result.entries.length + result.empty.length !== selectedEntries.length ||
+      result.entries.some((e) => !selected.has(e.key)));
 
   const base = safeFilename(result?.title ?? 'comparison');
 
@@ -348,7 +424,7 @@ export function ComparePage({
 
   const exportClustersCsv = () => {
     if (!result || !cut) return;
-    const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
+    const q = csvCell;
     const rows = [
       [q('Lane'), q('Cluster'), q('Cluster size'), ...result.headers.map(q)].join(','),
       ...leafOrder(result.tree).map((i) =>
@@ -370,7 +446,7 @@ export function ComparePage({
   const exportMatrixCsv = () => {
     if (!result) return;
     const order = leafOrder(result.tree);
-    const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
+    const q = csvCell;
     const fmt = (v: number) => (result.coefficient ? (100 * (1 - v)).toFixed(2) : v.toPrecision(6));
     const rows = [
       ['', ...order.map((i) => q(result.names[i]))].join(','),
@@ -392,7 +468,7 @@ export function ComparePage({
         colours={colours}
         extraSettings={
           result.optimisation > 0
-            ? [['Optimisation', `Lanes may shift by up to ±${Number(result.optimisation.toPrecision(4))} before their bands are matched`]]
+            ? [['Optimisation', `Lanes may shift by up to ${toleranceText(result.toleranceMode, result.optimisationPercent, result.optimisation)} before their bands are matched`]]
             : []
         }
         onClose={() => setReport(false)}
@@ -478,17 +554,29 @@ export function ComparePage({
               </select>
             </label>
             {isBandBased(similarity) && (
-              <label className="field">
-                <span>Tolerance (% of the molecular-weight range)</span>
-                <input type="number" min={0} step={0.1} value={tolerance} onChange={(e) => setTolerance(Math.max(0, Number(e.target.value)))} />
-              </label>
+              <ToleranceField
+                value={tolerance}
+                mode={toleranceMode}
+                onChange={(t, m) => {
+                  setOwnTolerance({ value: t, mode: m });
+                }}
+                automatic={!ownTolerance}
+                onAutomatic={() => setOwnTolerance(null)}
+              />
             )}
             {isBandBased(similarity) && (
               <label className="field">
                 <span>Optimisation (maximum shift between two lanes, same units)</span>
-                <input type="number" min={0} step={0.1} value={optimisation} onChange={(e) => setOptimisation(Math.max(0, Number(e.target.value)))} />
+                <input type="number" min={0} step={0.1} value={bandClasses ? 0 : optimisation} disabled={bandClasses} onChange={(e) => setOptimisation(Math.max(0, Number(e.target.value)))} />
               </label>
             )}
+            {isBandBased(similarity) && (
+              <label className="check small" title="The dendrogram, the band matrix and the bootstrap then use the same bands. Adding lanes can change the classes.">
+                <input type="checkbox" checked={bandClasses} onChange={(e) => setBandClasses(e.target.checked)} />
+                Compute the similarities from the band classes (as the band matrix and the bootstrap)
+              </label>
+            )}
+            {problem && problem !== error && <div className="alert warn small">{problem}</div>}
             <label className="field">
               <span>Output</span>
               <select value={output} onChange={(e) => setOutput(e.target.value as OutputMode)}>
@@ -526,24 +614,20 @@ export function ComparePage({
                 molecular weights; comparing them with other lanes is not meaningful.
               </div>
             )}
-            {markersUsed.size > 1 && (
-              <div className="alert warn small">
-                The selected lanes were normalised with different markers. Band-based measures compare molecular weights; curve-based measures
-                are less reliable across markers.
-              </div>
-            )}
+            {calibrations && !problem && (!isBandBased(similarity) || toleranceMode !== 'position') && <div className="alert warn small">{calibrations}</div>}
             {error && <div className="alert error small">{error}</div>}
+            {stale && <div className="alert warn small">The lanes or settings have changed. Press Compare to update the result; until then, the comparison on screen is the one saved and exported.</div>}
             <div className="row">
               <button className="primary" onClick={() => run()} disabled={running || selected.size < 2}>
                 {running ? 'Computing…' : 'Compare'}
               </button>
-              <button onClick={save} disabled={selected.size < 2}>
+              <button onClick={save} disabled={selected.size < 2 && !result} title={stale ? 'Saves the comparison on screen, not the changed settings' : undefined}>
                 Save comparison
               </button>
               {isBandBased(similarity) && (
                 <button
                   onClick={() => setOptimising(true)}
-                  disabled={running || selected.size < 3}
+                  disabled={running || selected.size < 3 || !!problem}
                   title="Try a grid of tolerances and optimisations and pick the one giving the best dendrogram"
                 >
                   Optimise tolerance…
@@ -561,18 +645,20 @@ export function ComparePage({
             </div>
             {optimising && (
               <OptimisePanel
-                lanes={entries.filter((e) => selected.has(e.key)).map((e) => ({ mw: e.norm.mw, profile: [] }))}
+                lanes={selectedEntries.filter((e) => e.norm.mw.length > 0).map((e) => ({ ...comparable(toleranceMode, e), profile: [] }))}
+                mode={toleranceMode}
+                classes={bandClasses}
                 method={similarity}
                 linkage={linkage}
                 cutoff={cutOn && (!result || result.coefficient) ? cutoff : 80}
                 groupOptions={FIELDS.filter(([k]) => k !== 'lane').map(([k, label]) => ({
                   key: k,
                   label,
-                  values: entries.filter((e) => selected.has(e.key)).map((e) => fieldValue(e, k)),
+                  values: selectedEntries.filter((e) => e.norm.mw.length > 0).map((e) => fieldValue(e, k)),
                 }))}
                 onApply={(t, o) => {
                   setOptimising(false);
-                  setTolerance(t);
+                  setOwnTolerance({ value: t, mode: toleranceMode });
                   setOptimisation(o);
                   run({ tolerance: t, optimisation: o, cutoff: cutOn ? cutoff : null });
                 }}
@@ -615,8 +701,9 @@ export function ComparePage({
               <div className="row" style={{ marginBottom: 8 }}>
                 <span className="small muted">
                   {result.entries.length} lanes · cophenetic correlation {result.cophenetic.toFixed(3)}
-                  {isBandBased(result.similarity) && ` · band tolerance ±${result.tolerance.toPrecision(3)}`}
-                  {result.optimisation > 0 && ` · optimisation ±${result.optimisation.toPrecision(3)}`}
+                  {isBandBased(result.similarity) && ` · band tolerance ${toleranceText(result.toleranceMode, result.tolerancePercent, result.tolerance)}`}
+                  {result.bandClasses && ' · from band classes'}
+                  {result.optimisation > 0 && ` · optimisation ${toleranceText(result.toleranceMode, result.optimisationPercent, result.optimisation)}`}
                 </span>
                 <span className="spacer" />
                 <button onClick={() => setReport(true)} title="Printable report of the comparison (print or save as PDF)">
@@ -627,6 +714,24 @@ export function ComparePage({
                   Node values
                 </label>
               </div>
+              {result.empty.length > 0 && (
+                <div className="alert warn small" style={{ marginBottom: 8 }}>
+                  Left out because they have no bands: {result.empty.join(', ')}.
+                </div>
+              )}
+              {result.ties && (
+                <div className="alert warn small" style={{ marginBottom: 8 }}>
+                  Some lanes are equally similar, so other dendrograms are as valid as this one: another order of the lanes can change its branches
+                  and clusters. Interpret the affected groups with care.
+                </div>
+              )}
+              {result.classGap > 0.05 && (tab === 'bands' || support) && (
+                <div className="alert warn small" style={{ marginBottom: 8 }}>
+                  The band classes, used by the band matrix and the bootstrap, give similarities up to {(100 * result.classGap).toFixed(0)} points
+                  different from those of the dendrogram, which matches the bands of each pair of lanes. To use the same bands in all of them, tick{' '}
+                  <i>Compute the similarities from the band classes</i>.
+                </div>
+              )}
               <div className="row small" style={{ marginBottom: 8 }}>
                 <label className="check">
                   <input type="checkbox" checked={cutOn} onChange={(e) => setCutOn(e.target.checked)} />
@@ -799,7 +904,7 @@ function BandTable({ result, cut, colours }: { result: Result; cut: DendroCut | 
   return (
     <div className="stack">
       <span className="small muted">
-        {classes.length} band classes ({polymorphic} polymorphic) · tolerance ±{result.tolerance.toPrecision(3)} · columns headed by the mean
+        {classes.length} band classes ({polymorphic} polymorphic) · tolerance {toleranceText(result.toleranceMode, result.tolerancePercent, result.tolerance)} · columns headed by the mean
         molecular weight of each class
       </span>
       <div className="table-wrap paper" style={{ maxHeight: '70vh' }}>

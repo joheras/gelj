@@ -15,7 +15,7 @@
       <article>
         <h1>Privacy policy</h1>
         <p class="muted">
-          Last updated: 1 December 2026. Applies to GelJ Web as published at
+          Last updated: 23 December 2026. Applies to GelJ Web as published at
           <a href="https://joheras.github.io/gelj/">https://joheras.github.io/gelj/</a>.
         </p>
 
@@ -41,7 +41,8 @@
         <p>
           The images you open, the analysis results (lanes, bands, normalisation, comparisons, dendrograms), the metadata you type (strain,
           species, laboratory, user-defined fields…), markers, laboratories and the reference library are processed by code running in your
-          browser and stored in your browser's local storage (IndexedDB, plus a few settings in <code>localStorage</code>). They never leave
+          browser and stored in your browser's local storage (IndexedDB, plus a few settings in <code>localStorage</code>). Unfinished
+          work in the assistant is saved there automatically. They never leave
           your device unless you export them, or turn on Google Drive sync or sharing as described below. Clearing your browser's site data
           deletes them; keep backups with <i>Export</i>.
         </p>
@@ -112,14 +113,17 @@
 
         <h2>Revoking access and deleting data</h2>
         <ul>
-          <li><i>Sign out</i> in the Drive panel stops syncing and revokes GelJ Web's access token.</li>
+          <li><i>Sign out</i> in the Drive panel stops syncing, deletes the access token from your browser and asks Google to remove GelJ Web's
+            access to your Drive. Google can only be asked while you are online and the token is still valid (about one hour); if it could not
+            be done, the app tells you and you can remove the access yourself as explained below.
+          </li>
           <li>
-            You can also remove GelJ Web's access at any time at
+            You can remove GelJ Web's access at any time at
             <a href="https://myaccount.google.com/connections">https://myaccount.google.com/connections</a>.
           </li>
           <li>
             Signing out does not delete anything. To delete the copies in Drive, delete the <b>GelJ Web</b> folder in Google Drive. To delete
-            the local data, delete the experiments in the app or clear this site's data in your browser.
+            the local data, delete the experiments (and discard any unfinished changes) in the app or clear this site's data in your browser.
           </li>
         </ul>
 

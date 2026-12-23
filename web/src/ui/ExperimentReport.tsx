@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { extraValue, laneFieldsOf } from '../core/lanefields';
-import { migrationModel } from '../core/normalise';
+import { calibrated, calibrationErrors, isInterpolation, migrationModel } from '../core/normalise';
 import { describeStep, fitParameters, formatDateTime, formatNumber } from '../core/report';
 import { labLabel, type Experiment, type Lab, type Lane, type Marker, type NormalisedLane } from '../core/types';
 import { BUILD } from './buildInfo';
@@ -35,12 +35,14 @@ const LAYOUTS: Record<NonNullable<Experiment['bandTable']>['layout'], string> = 
 const mwText = (v: number) => (Number.isFinite(v) ? String(Number(v.toPrecision(4))) : '–');
 
 /** Printable report of an analysed gel: images, preprocessing, lanes, normalisation and bands. */
-export function ExperimentReport({ experiment: e, marker, lab, unsaved, onClose }: Props) {
+export function ExperimentReport({ experiment: e, marker: storedMarker, lab, unsaved, onClose }: Props) {
   const [generated] = useState(() => new Date());
   const lanes = e.lanes;
   const extraFields = laneFieldsOf(e);
   const refs = lanes.filter((l) => l.isReference);
   const normOf = (l: Lane) => e.normalised.find((n) => n.laneId === l.id);
+  const marker = useMemo(() => storedMarker && calibrated(storedMarker, e.fitMethod), [storedMarker, e.fitMethod]);
+  const interpolated = !!marker && isInterpolation(marker);
   const fit = useMemo(() => {
     try {
       return marker ? migrationModel(marker) : null;
@@ -48,6 +50,12 @@ export function ExperimentReport({ experiment: e, marker, lab, unsaved, onClose 
       return null;
     }
   }, [marker]);
+  /** Mean error (%) of a marker band when it is left out of the interpolation. */
+  const leftOut = useMemo(() => {
+    if (!marker || !interpolated) return null;
+    const errors = calibrationErrors(marker).flatMap((b) => (b.leftOut === null ? [] : [Math.abs(b.leftOut)]));
+    return errors.length ? errors.reduce((a, b) => a + b, 0) / errors.length : null;
+  }, [marker, interpolated]);
 
   const images: ReportImage[] = useMemo(() => {
     // The size of the original image is not stored: it is read when the image loads (NaN until then).
@@ -89,7 +97,7 @@ export function ExperimentReport({ experiment: e, marker, lab, unsaved, onClose 
     steps && steps.length > 0 ? `It was preprocessed as follows: ${steps.map(describeStep).map(lower).join('; ')}.` : '',
     `${lanes.length} lanes were defined (${refs.length} reference lane${refs.length === 1 ? '' : 's'}) on a ${e.darkBackground ? 'dark' : 'light'} background.`,
     marker
-      ? `Lanes were normalised with the ${marker.name} marker (${e.referenceMw.length} bands used) by interpolating the marker band positions across the gel and warping every lane with a cubic spline; molecular weights were computed with the ${fit?.model.name ?? 'fitted'} migration model${fit ? ` (${fit.model.formula}; R² = ${fit.rSquared.toFixed(4)})` : ''}.`
+      ? `Lanes were normalised with the ${marker.name} marker (${e.referenceMw.length} bands used) by interpolating the marker band positions across the gel and warping every lane with a cubic spline; molecular weights were computed ${interpolated ? 'by monotone cubic interpolation of the logarithm of the weight between the marker bands' : `with the ${fit?.model.name ?? 'fitted'} migration model${fit ? ` (${fit.model.formula}; R² = ${fit.rSquared.toFixed(4)})` : ''}`}.`
       : '',
     `${totalBands} bands were detected in the ${lanes.length - refs.length} sample lanes.`,
   ]
@@ -234,8 +242,12 @@ export function ExperimentReport({ experiment: e, marker, lab, unsaved, onClose 
               ? ([
                   ['Migration model', fit.model.name],
                   ['Formula', <span className="mono">{fit.model.formula}</span>],
-                  ['Parameters', <span className="mono">{fitParameters(fit)}</span>],
-                  ['Goodness of fit', `R² = ${fit.rSquared.toFixed(5)}, SSE = ${formatNumber(fit.sse)}`],
+                  ...(interpolated
+                    ? [['Goodness of fit', `Passes through every marker band${leftOut === null ? '' : `; mean error of a band left out: ${leftOut.toFixed(1)}%`}`]]
+                    : [
+                        ['Parameters', <span className="mono">{fitParameters(fit)}</span>],
+                        ['Goodness of fit', `R² = ${fit.rSquared.toFixed(5)}, SSE = ${formatNumber(fit.sse)}`],
+                      ]),
                 ] as [string, ReactNode][])
               : []),
           ]}

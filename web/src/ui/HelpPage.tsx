@@ -71,6 +71,11 @@ export function HelpPage() {
               UPGMA, UPGMC, single, complete, mean or Ward linkage.
             </li>
           </ol>
+          <p className="small muted" style={{ margin: 0 }}>
+            The assistant saves your work as you go. If you leave it, or the page closes, resume it from <i>Unfinished changes</i> on the
+            Experiments page. When you edit a finished experiment, its results stay as they were until you press <i>Finish</i>. Unfinished
+            changes stay in this browser: they are not synced or exported.
+          </p>
         </div>
         <div className="card">
           <h3>Lane details and your own fields</h3>
@@ -108,15 +113,22 @@ export function HelpPage() {
               under the same name updates the opened comparison.
             </li>
             <li>
-              <b>Bootstrap</b> — resamples the characters (band classes for band-based measures, profile points for curve-based ones) and
+              <b>Bootstrap</b> — resamples the characters (band classes for band-based measures, blocks of the profile for curve-based ones) and
               rebuilds the tree. The number at each branch (blue by default) is the percentage of replicates that contain the same group of lanes; values
-              above about 70% indicate a robust group. Together with the cophenetic correlation it tells how well the dendrogram represents
+              above about 70% indicate a robust group. Branches that only reflect the order in which equally similar lanes were joined have no value. Together with the cophenetic correlation it tells how well the dendrogram represents
               the data.
             </li>
             <li>
               <b>Optimisation and tolerance</b> — the <i>tolerance</i> is the largest difference between two bands counted as the same band;
               the <i>optimisation</i> (as in GelCompar II and BioNumerics) lets two whole lanes shift by up to that amount before their bands
-              are matched, compensating for lanes that ran slightly faster or slower. Both are percentages of the molecular-weight range.{' '}
+              are matched, compensating for lanes that ran slightly faster or slower. Both are percentages of what you choose:{' '}
+              <i>the molecular-weight range</i> of the compared lanes, as in GelJ (it is laxer for small bands than for large ones, and adding
+              lanes can change the similarity of the others); <i>the weight of each band</i>, the same proportion for every band, which also
+              serves for lanes with different markers; or <i>the lane length</i>, the distance between bands on the gel, as in GelCompar II
+              and BioNumerics, only for lanes normalised with the same marker. The last two do not depend on the lanes compared.
+              The same number means something different in each: for PFGE, start with about 1–1.5% of the lane length or 5% of the weight.
+              Unless you choose one, the app uses 1.5% of the lane length for lanes with the same marker and 5% of the weight otherwise.
+              Saved comparisons keep the tolerance they were saved with (the older ones, the molecular-weight range).{' '}
               <i>Optimise tolerance…</i> builds the dendrogram of the selected lanes for a grid of tolerances and optimisations and scores
               each setting by the cophenetic correlation (how faithfully the dendrogram represents the similarities) and, if you choose a
               field with known groups (e.g. MLST or a reference typing), by the adjusted Rand index between those groups and the clusters at
@@ -128,7 +140,18 @@ export function HelpPage() {
             <li>
               <b>Band matching</b> — groups the bands of all compared lanes into band classes using the tolerance (two bands of the same lane
               are never in the same class). The table shows which lane has a band in each class; export it as CSV or as a NEXUS 0/1 matrix
-              for PAUP*, SplitsTree, MrBayes, PAST or other population-genetics software.
+              for PAUP*, SplitsTree, MrBayes, PAST or other population-genetics software. The dendrogram matches the bands of each pair of
+              lanes, so its similarities can differ from those of the classes; tick <i>Compute the similarities from the band classes</i> to
+              use the same bands in the dendrogram, the matrix and the bootstrap (adding lanes can then change the classes).
+              The bands of a class are all within the tolerance of its mean. Where bands are close together the classes can still separate
+              two lanes that match as a pair: check that known duplicates share their classes.
+            </li>
+            <li>
+              <b>Molecular weights</b> — step 3.3 shows the error that the migration model makes at each band of the marker. A curve with an R²
+              close to 1 can still be far off at the ends of the marker. <i>Interpolation between the marker bands</i> gives the exact
+              weight at every marker band; it usually has smaller errors between bands too, but not for every marker: compare the column{' '}
+              <i>Error if left out</i>. The choice is saved with the experiment and written in its report; experiments already analysed
+              keep their weights.
             </li>
           </ul>
         </div>
@@ -170,8 +193,8 @@ export function HelpPage() {
                 Google&apos;s e-mail or <i>Find in Google Drive…</i>.
               </li>
               <li>
-                <b>Sign out</b> stops syncing and revokes GelJ Web&apos;s access; nothing is deleted in this browser or in Drive. You can also
-                remove access at <a href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer">myaccount.google.com</a>.
+                <b>Sign out</b> stops syncing and asks Google to remove GelJ Web&apos;s access; nothing is deleted in this browser or in Drive. If
+                Google cannot be asked (offline, or the session has expired) the app tells you, and you can remove the access at <a href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer">myaccount.google.com</a>.
               </li>
             </ul>
           </div>
@@ -189,8 +212,8 @@ export function HelpPage() {
             <li>
               <b>Identifying lanes</b> — select one or several lanes and press <i>Identify</i> (also available per lane on the experiment page,
               and for the selected lanes on the comparison page). Every library lane is ranked by its similarity to each lane with the chosen
-              measure; band-based measures use the tolerance as a percentage of the molecular-weight range of the lane and the library, so
-              lanes normalised with different markers are compared through their molecular weights. A lane is <i>identified</i> as the type
+              measure; band-based measures use the tolerance chosen, or the one proposed for the lane and the library, as on the comparison page;
+              lanes normalised with different markers can be compared through their molecular weights. A lane is <i>identified</i> as the type
               of its closest reference when the similarity reaches the cut-off (or, for Euclidean and Manhattan, the distance stays below it);
               otherwise it is shown as unidentified. A lane in the library is never matched with itself.
             </li>
@@ -229,7 +252,7 @@ export function HelpPage() {
             imported before are unselected.
           </p>
           <p style={{ margin: 0 }}>
-            Lanes keep their details (genus, species, strain, country, MLST, comments; extra fields go to the comments), bands and molecular
+            Lanes keep their details (genus, species, strain, country, MLST, comments and extra fields), bands and molecular
             weights. When the reference lanes and the marker are known, the lanes are normalised again by GelJ Web and the preview shows how
             close the new molecular weights are to the desktop's. Desktop markers become user markers, labs become laboratories, and backups
             made by an up-to-date desktop also bring study names and comparisons. Unfinished experiments cannot be imported (they are

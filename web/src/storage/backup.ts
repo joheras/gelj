@@ -16,6 +16,9 @@ export interface BackupContents {
   library: LibraryEntry[];
 }
 
+/** Version of the backup format this app reads and writes. */
+export const BACKUP_VERSION = 1;
+
 type Obj = Record<string, unknown>;
 
 class InvalidRecord extends Error {}
@@ -23,6 +26,8 @@ class InvalidRecord extends Error {}
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isNumArray = (v: unknown): v is number[] => Array.isArray(v) && v.every(isNum);
+/** Images are embedded; an address elsewhere would be fetched on opening, telling its owner who opened the file and when. */
+const isImage = (v: unknown): v is string => typeof v === 'string' && /^data:image\/(png|jpeg|gif|bmp|webp)[;,]/i.test(v);
 const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
 
 function need(cond: unknown, what: string): asserts cond {
@@ -35,6 +40,30 @@ function list(v: unknown, what: string): unknown[] {
   return v;
 }
 
+/**
+ * Fields this version does not know, written by a newer one: they are kept as they are, so that importing or syncing a
+ * record here does not remove them. Known fields with invalid values are not among them. The assistant drops those of
+ * the experiment when it finishes an analysis, since they may describe the previous one.
+ */
+function unknownFields(v: Obj, known: Record<string, true>): Obj {
+  return Object.fromEntries(Object.entries(v).filter(([k]) => !Object.prototype.hasOwnProperty.call(known, k)));
+}
+
+// Typed with every field of the records, so that the compiler asks for the new ones.
+const LANE_FIELDS: Record<keyof Lane, true> = { id: true, name: true, rect: true, isReference: true, threshold: true, bands: true, meta: true, extra: true };
+const EXPERIMENT_FIELDS: Record<keyof Experiment, true> = {
+  id: true, name: true, comments: true, createdAt: true, updatedAt: true, status: true, step: true, originalImage: true, image: true, width: true,
+  height: true, darkBackground: true, markerId: true, referenceMw: true, lanes: true, normalised: true, bandColour: true, labId: true,
+  preprocessing: true, bandTable: true, laneFields: true, fitMethod: true,
+};
+const MARKER_FIELDS: Record<keyof Marker, true> = { id: true, name: true, mw: true, refWidth: true, refHeight: true, refPositions: true, fitMethod: true, builtin: true };
+const COMPARISON_FIELDS: Record<keyof Comparison, true> = {
+  id: true, name: true, createdAt: true, laneRefs: true, similarity: true, linkage: true, tolerance: true, toleranceMode: true, bandClasses: true,
+  optimisation: true, output: true, fields: true, comments: true, cutoff: true, colours: true,
+};
+const LAB_FIELDS: Record<keyof Lab, true> = { id: true, name: true, city: true, country: true };
+const LIBRARY_FIELDS: Record<keyof LibraryEntry, true> = { id: true, type: true, comments: true, createdAt: true };
+
 function lane(v: unknown): Lane {
   need(isObj(v) && typeof v.id === 'string', 'a lane has no id');
   const r = v.rect;
@@ -43,6 +72,7 @@ function lane(v: unknown): Lane {
   const meta = isObj(v.meta) ? v.meta : {};
   const extra = parseExtra(v.extra);
   return {
+    ...unknownFields(v, LANE_FIELDS),
     id: v.id,
     name: str(v.name, 'Lane'),
     rect: { x: r.x, y: r.y, w: r.w, h: r.h },
@@ -56,7 +86,7 @@ function lane(v: unknown): Lane {
 }
 
 function normalised(v: unknown): NormalisedLane {
-  need(isObj(v) && typeof v.laneId === 'string' && typeof v.image === 'string', 'a normalised lane is incomplete');
+  need(isObj(v) && typeof v.laneId === 'string' && isImage(v.image), 'a normalised lane is incomplete');
   need(isNumArray(v.positions) && Array.isArray(v.mw) && v.mw.length === v.positions.length, `normalised lane ${v.laneId} has invalid bands`);
   return {
     laneId: v.laneId,
@@ -72,12 +102,14 @@ function normalised(v: unknown): NormalisedLane {
 
 function experiment(v: unknown): Experiment {
   need(isObj(v) && typeof v.id === 'string', 'an experiment has no id');
-  need(typeof v.image === 'string' && v.image.startsWith('data:image/'), `experiment ${v.id} has no image`);
+  need(isImage(v.image), `experiment ${v.id} has no image`);
+  need(v.originalImage === undefined || v.originalImage === null || isImage(v.originalImage), `experiment ${v.id} has an invalid original image`);
   const lanes = list(v.lanes, 'lanes').map(lane);
   const norm = list(v.normalised, 'normalised').map(normalised);
   const status = v.status === 'complete' && norm.length > 0 ? 'complete' : 'draft';
   const laneFields = parseFieldList(v.laneFields);
   return {
+    ...unknownFields(v, EXPERIMENT_FIELDS),
     id: v.id,
     name: str(v.name, 'Untitled experiment'),
     comments: str(v.comments),
@@ -99,6 +131,7 @@ function experiment(v: unknown): Experiment {
     ...(bandTableSource(v.bandTable) ?? {}),
     ...(Array.isArray(v.preprocessing) ? { preprocessing: preprocessing(v.preprocessing) } : {}),
     ...(laneFields ? { laneFields } : {}),
+    ...(isNum(v.fitMethod) ? { fitMethod: v.fitMethod } : {}),
   };
 }
 
@@ -126,6 +159,7 @@ function marker(v: unknown): Marker {
   );
   need(isNum(v.refWidth) && isNum(v.refHeight), `marker ${v.id} has no reference size`);
   return {
+    ...unknownFields(v, MARKER_FIELDS),
     id: v.id,
     name: str(v.name, v.id),
     mw: v.mw,
@@ -143,6 +177,7 @@ function comparison(v: unknown): Comparison {
   need(SIMILARITY_METHODS.includes(v.similarity as never), `comparison ${v.id} has an unknown similarity`);
   need(LINKAGES.includes(v.linkage as never), `comparison ${v.id} has an unknown linkage`);
   return {
+    ...unknownFields(v, COMPARISON_FIELDS),
     id: v.id,
     name: str(v.name, 'Comparison'),
     createdAt: isNum(v.createdAt) ? v.createdAt : Date.now(),
@@ -150,30 +185,34 @@ function comparison(v: unknown): Comparison {
     similarity: v.similarity as Comparison['similarity'],
     linkage: v.linkage as Comparison['linkage'],
     tolerance: isNum(v.tolerance) ? v.tolerance : 1,
+    ...(v.toleranceMode === 'relative' || v.toleranceMode === 'position' ? { toleranceMode: v.toleranceMode } : {}),
+    ...(v.bandClasses === true ? { bandClasses: true } : {}),
     ...(isNum(v.optimisation) && v.optimisation > 0 ? { optimisation: v.optimisation } : {}),
     output: (['dendrogram+images+bands', 'dendrogram+images', 'dendrogram+bands', 'dendrogram'] as const).includes(v.output as never)
       ? (v.output as Comparison['output'])
       : 'dendrogram+images+bands',
     fields: Array.isArray(v.fields) ? (v.fields.filter((f) => typeof f === 'string') as Comparison['fields']) : ['lane'],
     comments: str(v.comments),
+    ...(v.cutoff === null || isNum(v.cutoff) ? { cutoff: v.cutoff } : {}),
     ...(parseColours(v.colours) ? { colours: parseColours(v.colours) } : {}),
   };
 }
 
 function lab(v: unknown): Lab {
   need(isObj(v) && typeof v.id === 'string' && typeof v.name === 'string', 'a laboratory has no id or name');
-  return { id: v.id, name: v.name, city: str(v.city), country: str(v.country) };
+  return { ...unknownFields(v, LAB_FIELDS), id: v.id, name: v.name, city: str(v.city), country: str(v.country) };
 }
 
 function libraryEntry(v: unknown): LibraryEntry {
   need(isObj(v) && typeof v.id === 'string' && /^[^/]+\/[^/]+$/.test(v.id), 'a library entry has no lane reference');
   need(typeof v.type === 'string' && v.type.trim() !== '', `library entry ${v.id} has no type`);
-  return { id: v.id, type: v.type.trim(), comments: str(v.comments), createdAt: isNum(v.createdAt) ? v.createdAt : Date.now() };
+  return { ...unknownFields(v, LIBRARY_FIELDS), id: v.id, type: v.type.trim(), comments: str(v.comments), createdAt: isNum(v.createdAt) ? v.createdAt : Date.now() };
 }
 
 /** Checks a parsed backup file; throws an Error naming the first invalid record. */
 export function parseBackup(data: unknown): BackupContents {
   if (!isObj(data) || data.format !== 'gelj-web') throw new Error('This file is not a GelJ Web export.');
+  if (isNum(data.version) && data.version > BACKUP_VERSION) throw new Error('This file was made by a newer version of GelJ Web. Reload the page to update GelJ Web and try again.');
   const parse = <T>(key: string, fn: (v: unknown) => T): T[] =>
     list(data[key], key).map((v, i) => {
       try {

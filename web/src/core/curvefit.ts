@@ -26,6 +26,9 @@ const poly = (id: number, deg: number, name: string): FitModel => ({
   },
 });
 
+/** Not one of ImageJ's models: see interpolationKnots. */
+export const LOG_INTERPOLATION = 100;
+
 export const FIT_MODELS: FitModel[] = [
   poly(0, 1, 'Straight line'),
   poly(1, 2, '2nd degree polynomial'),
@@ -124,6 +127,13 @@ export const FIT_MODELS: FitModel[] = [
     formula: 'y = b·(x-a)^c·exp(-(x-a)/d)',
     nParams: 4,
     f: (p, x) => (x <= p[0] ? 0 : p[1] * Math.pow(x - p[0], p[2]) * Math.exp(-(x - p[0]) / p[3])),
+  },
+  {
+    id: LOG_INTERPOLATION,
+    name: 'Interpolation between bands (log scale)',
+    formula: 'ln y interpolated between the marker bands',
+    nParams: 2,
+    f: interpolate,
   },
 ];
 
@@ -321,11 +331,54 @@ function initialParams(id: number, x: number[], y: number[]): number[] {
   }
 }
 
+/**
+ * Monotone piecewise-cubic interpolation (Fritsch–Carlson) of ln(y): it passes through every band and never goes
+ * up between two decreasing ones. Knots stored as [x, ln y, slope] triples, sorted by x.
+ */
+function interpolationKnots(x: number[], y: number[]): number[] {
+  const pts = x
+    .map((v, i) => [v, Math.log(y[i])])
+    .filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b))
+    .sort((a, b) => a[0] - b[0])
+    .filter(([a], i, all) => i === 0 || a > all[i - 1][0]);
+  const n = pts.length;
+  if (n < 2) return [];
+  const h = (i: number) => pts[i + 1][0] - pts[i][0];
+  const slope = (i: number) => (pts[i + 1][1] - pts[i][1]) / h(i);
+  return pts.flatMap(([a, b], i) => {
+    if (i === 0) return [a, b, slope(0)];
+    if (i === n - 1) return [a, b, slope(n - 2)];
+    const s0 = slope(i - 1);
+    const s1 = slope(i);
+    if (s0 * s1 <= 0) return [a, b, 0];
+    const w0 = 2 * h(i) + h(i - 1);
+    const w1 = h(i) + 2 * h(i - 1);
+    return [a, b, (w0 + w1) / (w0 / s0 + w1 / s1)];
+  });
+}
+
+/** Value of the interpolation at `x`; beyond the first and last knots, a straight line in ln(y). */
+function interpolate(k: number[], x: number): number {
+  const n = k.length / 3;
+  if (n < 2) return NaN;
+  const last = 3 * (n - 1);
+  if (x <= k[0]) return Math.exp(k[1] + k[2] * (x - k[0]));
+  if (x >= k[last]) return Math.exp(k[last + 1] + k[last + 2] * (x - k[last]));
+  let i = 0;
+  while (x > k[i + 3]) i += 3;
+  const h = k[i + 3] - k[i];
+  const t = (x - k[i]) / h;
+  const u = 1 - t;
+  return Math.exp(u * u * ((1 + 2 * t) * k[i + 1] + t * h * k[i + 2]) + t * t * ((3 - 2 * t) * k[i + 4] - u * h * k[i + 5]));
+}
+
 export function fitCurve(x: number[], y: number[], methodId: number): FitResult {
   const model = getModel(methodId);
   let params: number[];
   if (x.length === 0) {
     params = new Array<number>(model.nParams).fill(0);
+  } else if (model.id === LOG_INTERPOLATION) {
+    params = interpolationKnots(x, y);
   } else if (model.poly !== undefined) {
     params = fitPoly(x, y, model.poly);
   } else if (model.regression === 'exp' && y.every((v) => v > 0)) {

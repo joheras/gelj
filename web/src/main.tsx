@@ -4,12 +4,15 @@ import './index.css'
 import App from './App.tsx'
 import { initDrive } from './drive/service'
 import { initPwa } from './pwa'
+import { ErrorBoundary } from './ui/ErrorBoundary'
 
 initPwa()
 initDrive()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 )

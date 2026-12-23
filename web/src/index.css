@@ -491,6 +491,11 @@ table.grid td input[type='text'] {
   gap: 14px;
 }
 
+.wizard .side-error {
+  margin: 8px 16px;
+  flex: none;
+}
+
 .wizard .side-footer {
   border-top: 1px solid var(--border);
   padding: 12px 16px;

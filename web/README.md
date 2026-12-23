@@ -24,7 +24,8 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
   - **Copy bands between lanes**: select several bands (Shift/Ctrl-click, Shift-drag, Ctrl+A) and copy
     them, or all the bands of the lane, to other lanes of the same group (side panel, or Ctrl+C / Ctrl+V),
     at the same relative position (or image row), optionally snapped to the target lane's peaks.
-- Drafts can be saved and resumed; completed experiments can be re-edited.
+- The assistant saves the unfinished work automatically (only in the browser, apart from the experiments), to resume it later;
+  a completed experiment that is edited again stays as it was until the new analysis is finished.
 - **Comparison** of lanes from any experiments, chosen with a searchable experiment selector (name, laboratory, date or lane
   metadata; keyboard accessible, suited to hundreds of experiments) and a compact per-experiment summary of the selection: Dice, Jaccard, band difference, Jeffrey's X and Ochiai
   (with a tolerance) or Pearson, cosine, Euclidean and Manhattan on densitometric curves; UPGMA, UPGMC,
@@ -36,8 +37,12 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
   - **Editable colours**: palette presets (default, colour-blind safe Okabe–Ito, greyscale for print), base colours (branches,
     band ticks, node and bootstrap values, cut-off line) and one colour per cluster, saved with the comparison and used in the
     SVG/PNG exports and the report.
-  - **Bootstrap** support of the branches (band classes or profile points resampled with replacement),
+  - **Bootstrap** support of the branches (band classes or blocks of the profile resampled with replacement),
     shown on the dendrogram and written in the Newick export.
+  - **Band tolerance** as a percentage of the lane length (default for lanes with the same marker, 1.5%), of the weight of
+    each band (default otherwise, 5%), or of the molecular-weight range of the compared lanes (as GelJ). The first two do
+    not change with the lanes compared. The similarities can also be computed from the band classes, so that the dendrogram, the band matrix and
+    the bootstrap use the same bands. Comparisons saved without these settings are computed as before.
   - **Band matching**: band classes built with the comparison tolerance and the binary presence/absence
     matrix, exported as CSV or NEXUS for population-genetics and phylogenetics software.
   - **Optimisation and tolerance analysis** (as in GelCompar II/BioNumerics): an optional *optimisation*
@@ -139,6 +144,7 @@ The analysis reports print the version from `package.json` and the commit of the
 - `src/pwa.ts`, `pwa/` — offline/installable app: `pwa/sw.js` is the service-worker template and
   `pwa/plugin.js` a Vite plugin that, after `vite build`, writes `dist/sw.js` with the list of all built
   files to precache and a version hash of their contents (no service worker in `npm run dev`).
+  `pwa/csp.js` adds a Content Security Policy to the built page: a new external address must be added there.
   `public/manifest.webmanifest` is the web app manifest; `scripts/icons.sh` regenerates `public/icons/` from
   `public/favicon.svg` (ImageMagick).
 
@@ -159,8 +165,10 @@ HTTPS or `localhost`.
 - Hierarchical clustering uses the Lance–Williams update formulas on the distance matrix; "Mean linkage"
   is the mean of all pairwise distances in the merged cluster, as in Weka. Results can differ slightly from
   the modified Weka build used by GelJ, mainly for UPGMC and Ward.
-- The band-matching tolerance is a percentage of the molecular-weight range of all compared lanes (GelJ
-  used the range of the first lane), and bands are paired one-to-one with an optimal (symmetric) matching.
+- The band-matching tolerance is by default a percentage of the lane length or of the weight of each band (see above). It
+  can also be a percentage of the molecular-weight range of all compared lanes (GelJ used the range of the first lane). Bands are paired one-to-one with an optimal (symmetric) matching.
+- The molecular weights can be interpolated between the marker bands (monotone cubic, log scale) instead of using the
+  curve stored in the marker. It is chosen for each experiment; the assistant shows the error of the model at each band.
 - Euclidean and Manhattan distances are computed on profiles scaled to [0, 1] and averaged per point.
 - Where the migration model gives an undefined or non-positive molecular weight (e.g. logarithmic models
   below the last marker band), the weight is interpolated log-linearly between the marker bands; GelJ kept

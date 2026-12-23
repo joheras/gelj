@@ -3,10 +3,13 @@ import { isoDate } from '../core/expsearch';
 import { formatScore, hitsCsv, identify, summaryCsv, verdict, type Hit, type Identification, type IdentifySettings, type LibraryEntry } from '../core/identify';
 import { extraFieldsOf, extraKey, extraName, extraValue, laneSearchText, metadataColumns } from '../core/lanefields';
 import { isBandBased, isCoefficient, SIMILARITY_METHODS } from '../core/similarity';
-import type { Experiment, Lab, Lane, NormalisedLane, SimilarityMethod } from '../core/types';
+import { comparable, suggestTolerance, toleranceProblem, toleranceText, type Tolerance } from '../core/tolerance';
+import type { Experiment, Lab, Lane, Marker, NormalisedLane, SimilarityMethod } from '../core/types';
 import { deleteLibraryEntries, saveLibraryEntries } from '../storage/db';
 import { ExperimentPicker, type PickerExperiment } from './ExperimentPicker';
 import { downloadText, safeFilename } from './imageio';
+import { calibrationWarning } from './calibrations';
+import { ToleranceField } from './ToleranceField';
 
 /** A sample lane of a complete experiment (marker lanes are never identified nor kept in the library). */
 interface LaneEntry {
@@ -53,32 +56,37 @@ function typeFromMeta(l: Lane, source: TypeSource, custom: string): string {
 }
 
 function runIdentification(queries: LaneEntry[], refs: Ref[], settings: IdentifySettings): Run {
+  const prepare = (l: LaneEntry) => comparable(settings.toleranceMode ?? 'range', l);
   return {
     settings,
     queries: queries.map((lane) => ({
       lane,
       // A library lane is never its own match.
       result: identify(
-        { mw: lane.norm.mw, profile: lane.norm.profile },
-        refs.filter((r) => r.lane.key !== lane.key).map((r) => ({ item: r, type: r.entry.type, lane: { mw: r.lane.norm.mw, profile: r.lane.norm.profile } })),
+        prepare(lane),
+        refs.filter((r) => r.lane.key !== lane.key).map((r) => ({ item: r, type: r.entry.type, lane: prepare(r.lane) })),
         settings,
       ),
     })),
   };
 }
 
-const DEFAULT_SETTINGS: IdentifySettings = { similarity: 'Dice', tolerance: 1, cutoff: null };
+/** Tolerance proposed to identify `queries`. */
+function suggested(queries: LaneEntry[], refs: Ref[], markers: Marker[]): Tolerance {
+  return suggestTolerance([...queries, ...refs.map((r) => r.lane)], markers);
+}
 
 interface Props {
   experiments: Experiment[];
   labs: Lab[];
+  markers: Marker[];
   library: LibraryEntry[];
   /** Lanes (`${experimentId}/${laneId}`) to identify on opening the page. */
   initialQueries?: string[];
   notify: (msg: string) => void;
 }
 
-export function LibraryPage({ experiments, labs, library, initialQueries, notify }: Props) {
+export function LibraryPage({ experiments, labs, markers, library, initialQueries, notify }: Props) {
   const lanes = useMemo(() => {
     const out: LaneEntry[] = [];
     for (const exp of experiments) {
@@ -108,14 +116,18 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
   const [hideLibrary, setHideLibrary] = useState(false);
   const [typeSource, setTypeSource] = useState<TypeSource>('custom');
   const [typeName, setTypeName] = useState('');
-  const [similarity, setSimilarity] = useState<SimilarityMethod>(DEFAULT_SETTINGS.similarity);
-  const [tolerance, setTolerance] = useState(DEFAULT_SETTINGS.tolerance);
+  const [similarity, setSimilarity] = useState<SimilarityMethod>('Dice');
+  /** Tolerance chosen by the user; null = the one proposed for the lanes. */
+  const [ownTolerance, setOwnTolerance] = useState<Tolerance | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [cutOn, setCutOn] = useState(true);
   const [cutoff, setCutoff] = useState(80);
   const [top, setTop] = useState(5);
   const [run, setRun] = useState<Run | null>(() => {
     const qs = (initialQueries ?? []).flatMap((k) => (laneByKey.has(k) ? [laneByKey.get(k)!] : []));
-    return qs.length && refs.length ? runIdentification(qs, refs, { ...DEFAULT_SETTINGS, cutoff: 80 }) : null;
+    if (!qs.length || !refs.length) return null;
+    const { value, mode } = suggested(qs, refs, markers);
+    return runIdentification(qs, refs, { similarity: 'Dice', tolerance: value, toleranceMode: mode, cutoff: 80 });
   });
   const [current, setCurrent] = useState(0);
   const [tab, setTab] = useState<'library' | 'identify'>(run ? 'identify' : 'library');
@@ -161,6 +173,7 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
       return n;
     });
   const chosen = lanes.filter((l) => selected.has(l.key));
+  const { value: tolerance, mode: toleranceMode } = (isBandBased(similarity) ? ownTolerance : null) ?? suggested(chosen, refs, markers);
 
   const addToLibrary = async () => {
     const now = Date.now();
@@ -184,8 +197,16 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
     if (entries.length) setTab('library');
   };
 
+  const calibrations =
+    chosen.length === 0 || (isBandBased(similarity) && toleranceMode === 'position')
+      ? null
+      : calibrationWarning([...chosen, ...refs.map((r) => r.lane)].map((l) => l.exp), isBandBased(similarity));
+
   const identifySelected = () => {
-    setRun(runIdentification(chosen, refs, { similarity, tolerance, cutoff: cutOn ? cutoff : null }));
+    const problem = toleranceProblem(toleranceMode, [...chosen, ...refs.map((r) => r.lane)], markers);
+    setError(problem);
+    if (problem) return;
+    setRun(runIdentification(chosen, refs, { similarity, tolerance, toleranceMode, cutoff: cutOn ? cutoff : null }));
     setCurrent(0);
     setTab('identify');
   };
@@ -203,7 +224,10 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
     await saveLibraryEntries([{ ...r, type: to }]);
   };
 
-  const missing = library.filter((r) => !laneByKey.has(r.id));
+  /** Lanes that exist but are not available: their experiment is a draft being edited. */
+  const inDrafts = useMemo(() => new Set(experiments.flatMap((e) => (e.status === 'complete' ? [] : [e.id]))), [experiments]);
+  const isDraft = (r: LibraryEntry) => inDrafts.has(r.id.split('/')[0]);
+  const missing = library.filter((r) => !laneByKey.has(r.id) && !isDraft(r));
   const shownLibrary = library.filter((r) => {
     if (typeFilter && r.type !== typeFilter) return false;
     const l = laneByKey.get(r.id);
@@ -271,6 +295,8 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
           </div>
           <div className="card stack">
             <h3>3. Identify</h3>
+            {error && <div className="alert error small">{error}</div>}
+            {calibrations && <div className="alert warn small">{calibrations}</div>}
             <label className="field">
               <span>Similarity measure</span>
               <select value={similarity} onChange={(e) => setSimilarity(e.target.value as SimilarityMethod)}>
@@ -287,10 +313,19 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
               </select>
             </label>
             {isBandBased(similarity) && (
-              <label className="field">
-                <span>Tolerance (% of the molecular-weight range)</span>
-                <input type="number" min={0} step={0.1} value={tolerance} onChange={(e) => setTolerance(Math.max(0, Number(e.target.value)))} />
-              </label>
+              <ToleranceField
+                value={tolerance}
+                mode={toleranceMode}
+                onChange={(t, m) => {
+                  setOwnTolerance({ value: t, mode: m });
+                  setError(null);
+                }}
+                automatic={!ownTolerance}
+                onAutomatic={() => {
+                  setOwnTolerance(null);
+                  setError(null);
+                }}
+              />
             )}
             <div className="row small">
               <label className="check">
@@ -390,7 +425,7 @@ export function LibraryPage({ experiments, labs, library, initialQueries, notify
                                 {r.type}
                               </button>
                             </td>
-                            <td>{l ? l.name : <span className="badge warn">missing lane</span>}</td>
+                            <td>{l ? l.name : isDraft(r) ? <span className="badge" title="Finish the analysis of its experiment to use it again">experiment in draft</span> : <span className="badge warn">missing lane</span>}</td>
                             <td className="muted">{l && [l.lane.meta.strain, l.lane.meta.genus, l.lane.meta.species].filter(Boolean).join(' · ')}</td>
                             <td className="muted">{l?.lab?.name}</td>
                             <td>{l?.norm.mw.length}</td>
@@ -453,7 +488,7 @@ function Results({
       <div className="row small">
         <span className="muted">
           {settings.similarity}
-          {bandBased && ` · tolerance ${settings.tolerance}% (±${q.result.tolerance.toPrecision(3)})`} · {cutText}
+          {bandBased && ` · tolerance ${toleranceText(settings.toleranceMode ?? 'range', settings.tolerance, q.result.tolerance)}`} · {cutText}
         </span>
         <span className="spacer" />
         <button onClick={() => downloadText(`${base}-summary.csv`, summaryCsv(queries, refName, meta.headers), 'text/csv')}>Summary CSV</button>

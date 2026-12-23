@@ -108,7 +108,7 @@ static, client-side app.
   and a **3×3 median filter** complete step 1.4.
 - **Band matching** (`src/core/bandmatch.ts`): the bands of the compared lanes are pooled and grouped
   into band classes with the comparison tolerance. A class never holds two bands of the same lane, and
-  any two bands in a class match under the same rule as the band-based coefficients. The *Band matching*
+  all its bands are within the tolerance of the class mean. The *Band matching*
   tab on the Compare page shows the table in dendrogram order, coloured by cluster, and exports it as
   CSV (with the label columns and the cluster) or as a NEXUS standard-data matrix.
 - **Cut-off and clusters** (`src/core/treecut.ts`): the tree is cut at a % similarity, or at a distance

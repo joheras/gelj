@@ -132,6 +132,8 @@ export interface Experiment {
   bandTable?: BandTableSource;
   /** User-defined lane fields (extra columns of the lane details table), in display order; absent = none. */
   laneFields?: string[];
+  /** Migration model used for the molecular weights instead of the one stored in the marker; absent = the marker's. */
+  fitMethod?: FitMethod;
 }
 
 /** Provenance of an experiment imported from a band table (GelCompar II / BioNumerics, spreadsheets…). */
@@ -153,6 +155,12 @@ export type SimilarityMethod =
   | 'Euclidean distance'
   | 'Manhattan distance';
 
+/**
+ * Meaning of the band tolerance: % of the molecular-weight range of the compared lanes (GelJ), % of the weight of
+ * each band, or % of the length of the normalised lane.
+ */
+export type ToleranceMode = 'range' | 'relative' | 'position';
+
 export type Linkage = 'UPGMA' | 'UPGMC' | 'Single linkage' | 'Complete linkage' | 'Mean linkage' | 'Ward';
 
 export type OutputMode = 'dendrogram+images+bands' | 'dendrogram+images' | 'dendrogram+bands' | 'dendrogram';
@@ -165,8 +173,12 @@ export interface Comparison {
   laneRefs: string[];
   similarity: SimilarityMethod;
   linkage: Linkage;
-  /** Tolerance as a percentage of the molecular-weight range. */
+  /** Band tolerance, in % (see `toleranceMode`). */
   tolerance: number;
+  /** Absent = 'range', the only one that existed before. */
+  toleranceMode?: ToleranceMode;
+  /** The similarities are computed from the band classes instead of from each pair of lanes; absent = false. */
+  bandClasses?: boolean;
   /** Optimisation: maximum shift between two lanes, in the units of the tolerance; absent = 0. */
   optimisation?: number;
   output: OutputMode;

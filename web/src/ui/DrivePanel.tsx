@@ -21,7 +21,7 @@ import {
 } from '../drive/service';
 import { pickSharedFiles, readLinkSharedFile, readSharedFiles, shareExperiments, sharedFileFromHash, type ShareResult } from '../drive/share';
 import type { BackupContents } from '../storage/backup';
-import { importBackup } from '../storage/db';
+import { useImport } from './useImport';
 
 function useDrive(): DriveStatus {
   return useSyncExternalStore(subscribeDrive, getDriveStatus);
@@ -260,7 +260,8 @@ function DriveDialog({ onClose, onOpenShared }: { onClose: () => void; onOpenSha
             <button
               disabled={busy}
               onClick={act(async () => {
-                if (window.confirm('Stop syncing and remove GelJ Web’s access to your Google Drive? Your data stays in this browser and in Drive.')) await signOut();
+                if (window.confirm('Stop syncing and remove GelJ Web’s access to your Google Drive? Your data stays in this browser and in Drive.') && !(await signOut()))
+                  window.alert('Sync is off, but Google could not be asked to remove GelJ Web’s access. You can remove it at myaccount.google.com/connections.');
               })}
             >
               Sign out
@@ -460,12 +461,17 @@ function OpenSharedDialog({ fileId, fileName, onClose, notify }: { fileId: strin
     }
   };
 
+  const [importData, importDialog] = useImport();
   const doImport = async () => {
     if (!files) return;
     setBusy(true);
     try {
-      let n = 0;
-      for (const f of files) n += (await importBackup(f.data)).experiments;
+      const res = await importData(files.map((f) => f.data));
+      if (!res) {
+        setBusy(false);
+        return;
+      }
+      const n = res.experiments;
       sharesImported(files.map((f) => f.id));
       notify(`Imported ${n} shared experiment${n === 1 ? '' : 's'}.`);
       onClose();
@@ -477,6 +483,7 @@ function OpenSharedDialog({ fileId, fileName, onClose, notify }: { fileId: strin
 
   return (
     <Modal title="Open experiments shared through Google Drive" onClose={onClose} busy={busy}>
+      {importDialog}
       {!pickerEnabled() ? (
         <p style={{ margin: 0 }}>
           Opening shared files directly is not available in this installation. Open the file in Google Drive, download it and use <i>Import</i> on
@@ -552,17 +559,21 @@ function SharesDialog({ onClose, onPreview, onBrowse, notify }: { onClose: () =>
     }
   };
 
+  const [importData, importDialog] = useImport();
   const doImport = (f: SharedFile) =>
     run(f.id, async () => {
       if (!navigator.onLine) throw new Error('You are offline: connect to the internet to import it.');
       const [file] = await readSharedFiles([{ id: f.id, name: f.name }]);
-      const n = (await importBackup(file.data)).experiments;
+      const res = await importData([file.data]);
+      if (!res) return;
+      const n = res.experiments;
       sharesImported([f.id]);
       notify(`Imported ${n} shared experiment${n === 1 ? '' : 's'} from ${f.sharer?.name || f.sharer?.email || 'Drive'}.`);
     });
 
   return (
     <Modal title="Shared with you" onClose={onClose} busy={!!busy}>
+      {importDialog}
       {d.shares.length === 0 ? (
         <p style={{ margin: 0 }}>No new experiments shared with you.</p>
       ) : (

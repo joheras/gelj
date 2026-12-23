@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LibraryEntry } from './core/identify';
 import type { Experiment, Lab, Marker } from './core/types';
 import { getDefaultLabId, listExperiments, listLabs, listLibrary, listMarkers, onChange } from './storage/db';
+import { isEditOpen, listEdits, type Edit } from './storage/edits';
 import { AppStatus } from './ui/AppStatus';
 import { ThemeToggle } from './ui/ThemeToggle';
 import { ComparePage } from './ui/ComparePage';
 import { DriveButton } from './ui/DrivePanel';
-import { workFromExperiment, type WorkState } from './ui/experimentio';
+import { workFromEdit, workFromExperiment, type WorkState } from './ui/experimentio';
 import { ExperimentsPage } from './ui/ExperimentsPage';
 import { ExperimentView } from './ui/ExperimentView';
 import { HelpPage } from './ui/HelpPage';
@@ -34,6 +35,8 @@ const TABS: [Route['page'], string][] = [
   ['help', 'Help'],
 ];
 
+const COPIED = 'This experiment had changed in another tab or computer: your version was saved as a separate copy.';
+
 function routeFromHash(): Route {
   const h = window.location.hash.replace(/^#\/?/, '');
   if (h === 'compare' || h === 'library' || h === 'markers' || h === 'labs' || h === 'help') return { page: h };
@@ -49,6 +52,20 @@ export default function App() {
   const [defaultLabId, setDefaultLab] = useState<string | null>(getDefaultLabId);
   const [toast, setToast] = useState<string | null>(null);
   const [loadingExp, setLoadingExp] = useState(false);
+  /** The experiment page has changes that were not saved. */
+  const unsavedRef = useRef(false);
+  /** Keeps the work of the assistant before leaving it (false = stay). */
+  const leaveWizard = useRef<(() => Promise<boolean>) | null>(null);
+  /** The comparison page stays mounted once opened, so that its lanes and result are kept. */
+  const [compareOpened, setCompareOpened] = useState(route.page === 'compare');
+  if (route.page === 'compare' && !compareOpened) setCompareOpened(true);
+
+  /** Asks before losing the unsaved changes of the experiment page. */
+  const mayLeave = () => {
+    if (unsavedRef.current && !window.confirm('Leave this experiment? The changes you have not saved will be lost.')) return false;
+    unsavedRef.current = false;
+    return true;
+  };
 
   const refresh = useCallback(async () => {
     const [e, m, l, lib] = await Promise.all([listExperiments(), listMarkers(), listLabs(), listLibrary()]);
@@ -60,12 +77,17 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    refresh();
-    return onChange(refresh);
+    const load = () => void refresh().catch((e) => setToast(`The experiments could not be read: ${(e as Error).message}`));
+    load();
+    return onChange(load);
   }, [refresh]);
 
   useEffect(() => {
     const onHash = () => {
+      if (unsavedRef.current && routeFromHash().page !== 'experiments' && !mayLeave()) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        return;
+      }
       // Same page: keep the route's state (the lanes to identify on the library page).
       setRoute((r) => (r.page === 'wizard' || r.page === routeFromHash().page ? r : routeFromHash()));
     };
@@ -81,20 +103,24 @@ export default function App() {
 
   // Warn before leaving the page in the middle of an analysis.
   useEffect(() => {
-    if (route.page !== 'wizard') return;
-    const h = (e: BeforeUnloadEvent) => e.preventDefault();
+    if (route.page !== 'experiment') return; // The assistant has its own warning.
+    const h = (e: BeforeUnloadEvent) => {
+      if (unsavedRef.current) e.preventDefault();
+    };
     window.addEventListener('beforeunload', h);
     return () => window.removeEventListener('beforeunload', h);
   }, [route.page]);
 
-  const navigate = (page: Route['page']) => {
-    if (route.page === 'wizard' && !window.confirm('Leave the assistant? Unsaved changes will be lost.')) return;
+  const navigate = async (page: Route['page']) => {
+    if (route.page === 'wizard' && leaveWizard.current && !(await leaveWizard.current())) return;
+    if (!mayLeave()) return;
     window.location.hash = page === 'experiments' ? '' : page;
     setRoute(page === 'experiment' || page === 'wizard' ? { page: 'experiments' } : { page });
   };
 
   /** Opens the library page identifying the given lanes (`${experimentId}/${laneId}`). */
   const identifyLanes = (queries: string[]) => {
+    if (!mayLeave()) return;
     window.location.hash = 'library';
     setRoute({ page: 'library', queries });
   };
@@ -104,10 +130,25 @@ export default function App() {
       setRoute({ page: 'experiment', id: e.id });
       return;
     }
+    for (const edit of await listEdits().catch(() => [] as Edit[])) {
+      if (edit.experiment.id !== e.id || (await isEditOpen(edit.id))) continue;
+      const when = new Date(edit.savedAt).toLocaleString();
+      if (window.confirm(`There are unfinished changes to this experiment, from ${when}. Press OK to resume them, or Cancel to edit the saved version (the changes stay on the Experiments page).`))
+        return resumeEdit(edit);
+      break;
+    }
+    await openWizard(() => workFromExperiment(e), step ?? e.step);
+  };
+
+  const resumeEdit = (edit: Edit) => openWizard(() => workFromEdit(edit), edit.experiment.step);
+
+  const openWizard = async (load: () => Promise<WorkState>, step: number) => {
     setLoadingExp(true);
     try {
-      const work = await workFromExperiment(e);
-      setRoute({ page: 'wizard', work, step: step ?? Math.min(e.step, STEP_COUNT - 1) });
+      const work = await load();
+      setRoute({ page: 'wizard', work, step: Math.min(step, STEP_COUNT - 1) });
+    } catch (e) {
+      setToast(`It could not be opened: ${(e as Error).message}`);
     } finally {
       setLoadingExp(false);
     }
@@ -158,18 +199,20 @@ export default function App() {
           notify={setToast}
           onNew={(work) => setRoute({ page: 'wizard', work, step: 0 })}
           onOpen={(e) => openExperiment(e)}
+          onResume={resumeEdit}
         />
       )}
       {route.page === 'wizard' && (
         <Wizard
-          key={route.work.id}
+          key={route.work.editId}
+          leaveRef={leaveWizard}
           labs={labs}
           initial={route.work}
           startStep={route.step}
-          onClose={(id) => {
+          onClose={(id, copied) => {
             refresh();
             setRoute(id ? { page: 'experiment', id } : { page: 'experiments' });
-            if (id) setToast('Experiment saved.');
+            if (id) setToast(copied ? COPIED : 'Experiment saved.');
           }}
         />
       )}
@@ -177,25 +220,35 @@ export default function App() {
         (current ? (
           current.status === 'complete' ? (
             <ExperimentView
-              key={current.id + current.updatedAt}
+              key={current.id}
               experiment={current}
+              unsavedRef={unsavedRef}
+              onCopied={(id) => {
+                setRoute({ page: 'experiment', id });
+                setToast(COPIED);
+              }}
               markers={markers}
               labs={labs}
               library={library}
               notify={setToast}
               onIdentify={identifyLanes}
               onBack={() => navigate('experiments')}
-              onEdit={() => openExperiment(current, STEP_COUNT - 2)}
+              onEdit={() => mayLeave() && openExperiment(current, STEP_COUNT - 2)}
             />
           ) : (
-            <ExperimentsPage experiments={experiments} markers={markers} labs={labs} notify={setToast} onNew={(work) => setRoute({ page: 'wizard', work, step: 0 })} onOpen={(e) => openExperiment(e)} />
+            <ExperimentsPage experiments={experiments} markers={markers} labs={labs} notify={setToast} onNew={(work) => setRoute({ page: 'wizard', work, step: 0 })} onOpen={(e) => openExperiment(e)} onResume={resumeEdit} />
           )
         ) : (
           <div className="page empty">Loading…</div>
         ))}
-      {route.page === 'compare' && <ComparePage experiments={experiments} labs={labs} markers={markers} onIdentify={identifyLanes} />}
+      {compareOpened && (
+        <div hidden={route.page !== 'compare'}>
+          <ComparePage experiments={experiments} labs={labs} markers={markers} onIdentify={identifyLanes} />
+        </div>
+      )}
       {route.page === 'library' && (
         <LibraryPage
+          markers={markers}
           key={route.queries?.join() ?? ''}
           experiments={experiments}
           labs={labs}

@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { csvCell } from '../core/csv';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { LibraryEntry } from '../core/identify';
 import { extraValue, laneFieldsOf } from '../core/lanefields';
 import { labLabel, type Experiment, type Lab, type Lane, type Marker } from '../core/types';
-import { saveExperiment } from '../storage/db';
+import { saveExperiment, storageErrorMessage } from '../storage/db';
 import { ExperimentReport } from './ExperimentReport';
 import { downloadText, safeFilename } from './imageio';
 import { LabSelect } from './Labs';
@@ -18,9 +19,33 @@ interface Props {
   notify: (msg: string) => void;
   /** Identify lanes (`${experimentId}/${laneId}`) against the reference library. */
   onIdentify: (laneRefs: string[]) => void;
+  /** Set while there are changes that were not saved. */
+  unsavedRef: RefObject<boolean>;
+  /** The stored experiment had changed meanwhile, so the edited one was saved under this id. */
+  onCopied: (id: string) => void;
 }
 
-export function ExperimentView({ experiment, markers, labs, library, onBack, onEdit, notify, onIdentify }: Props) {
+/**
+ * The page of an experiment. A newer version (saved in another tab or downloaded from Drive) is shown at once,
+ * unless there are unsaved changes: then they are kept, and saving them creates a copy.
+ */
+export function ExperimentView(props: Props) {
+  const { experiment, unsavedRef } = props;
+  const [shown, setShown] = useState(experiment);
+  useEffect(() => {
+    // The same version read again is another object: it must not look like a change.
+    if (!unsavedRef.current) setShown((s) => (s.id === experiment.id && s.updatedAt === experiment.updatedAt && s.labId === experiment.labId ? s : experiment));
+  }, [experiment, unsavedRef]);
+  useEffect(
+    () => () => {
+      unsavedRef.current = false;
+    },
+    [unsavedRef],
+  );
+  return <ExperimentEditor key={shown.updatedAt} {...props} experiment={shown} outdated={shown.updatedAt !== experiment.updatedAt} />;
+}
+
+function ExperimentEditor({ experiment, markers, labs, library, onBack, onEdit, notify, onIdentify, unsavedRef, onCopied, outdated }: Props & { outdated: boolean }) {
   const [lanes, setLanes] = useState<Lane[]>(experiment.lanes);
   const [name, setName] = useState(experiment.name);
   const [comments, setComments] = useState(experiment.comments);
@@ -30,6 +55,11 @@ export function ExperimentView({ experiment, markers, labs, library, onBack, onE
   const dirty =
     lanes !== experiment.lanes || name !== experiment.name || comments !== experiment.comments || labId !== (experiment.labId ?? null) ||
     laneFields.join('\n') !== laneFieldsOf(experiment).join('\n');
+  const saving = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!saving.current) unsavedRef.current = dirty;
+  }, [dirty, unsavedRef]);
   const lab = labs.find((l) => l.id === labId);
   const marker = markers.find((m) => m.id === experiment.markerId);
   const H = 360;
@@ -41,12 +71,24 @@ export function ExperimentView({ experiment, markers, labs, library, onBack, onE
   const edited: Experiment = { ...base, name: name.trim() || experiment.name, comments, lanes, labId, ...(laneFields.length ? { laneFields } : {}) };
 
   const save = async () => {
-    await saveExperiment(edited);
-    notify('Experiment saved.');
+    // The saved version is loaded as soon as the database announces it.
+    saving.current = true;
+    unsavedRef.current = false;
+    setError(null);
+    try {
+      const saved = await saveExperiment(edited, experiment.updatedAt);
+      if (saved.copied) onCopied(saved.id);
+      else notify('Experiment saved.');
+    } catch (e) {
+      unsavedRef.current = true;
+      setError(storageErrorMessage(e));
+    } finally {
+      saving.current = false;
+    }
   };
 
   const exportBands = () => {
-    const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
+    const q = csvCell;
     const rows = [['laboratory', 'city', 'country', 'lane', 'reference', 'strain', 'genus', 'species', 'country', 'mlst', ...laneFields, 'band', 'position', 'molecular_weight'].map((h) => (/^[a-z_]+$/.test(h) ? h : q(h))).join(',')];
     for (const l of lanes) {
       const n = experiment.normalised.find((x) => x.laneId === l.id);
@@ -97,6 +139,12 @@ export function ExperimentView({ experiment, markers, labs, library, onBack, onE
           </button>
         </div>
       </div>
+      {error && <div className="alert error" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
+      {outdated && dirty && (
+        <div className="alert warn" style={{ marginBottom: 12 }}>
+          This experiment was changed in another tab or computer. If you save, your version is kept as a separate copy.
+        </div>
+      )}
       <div className="stack" style={{ gap: 16 }}>
         <div className="card stack">
           <div className="row" style={{ alignItems: 'flex-start' }}>
@@ -127,7 +175,8 @@ export function ExperimentView({ experiment, markers, labs, library, onBack, onE
               </>
             ) : (
               <>
-                Marker: <b>{marker?.name ?? 'unknown'}</b> · {experiment.lanes.length} lanes · {experiment.darkBackground ? 'dark' : 'light'}{' '}
+                Marker: <b>{marker?.name ?? 'unknown'}</b>
+                {experiment.fitMethod !== undefined && ' (weights interpolated between its bands)'} · {experiment.lanes.length} lanes · {experiment.darkBackground ? 'dark' : 'light'}{' '}
                 background · created {new Date(experiment.createdAt).toLocaleDateString()}
               </>
             )}

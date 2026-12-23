@@ -1,8 +1,8 @@
 // Analysis assistant, following GelJ's four-step workflow:
 // 1 pre-processing, 2 lane detection, 3 normalisation (markers), 4 band detection.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { bandsInRange, copyBands, profilePeaks, removeIndices, toggleIndex, unionIndices } from '../core/bandedit';
-import { fitCurve, FIT_MODELS } from '../core/curvefit';
+import { fitCurve, FIT_MODELS, LOG_INTERPOLATION } from '../core/curvefit';
 import { detectBands, detectLanes, laneProfile, makeLanes, suggestThreshold } from '../core/detect';
 import {
   brightnessContrast,
@@ -14,15 +14,19 @@ import {
   rotate90,
 } from '../core/image';
 import { gamma, median, subtractBackground } from '../core/filters';
-import { NormalisationError, normaliseLanes, validateReferences } from '../core/normalise';
-import type { GrayImage, Lab, Lane, Marker, PreprocessStep, Rect } from '../core/types';
+import { calibrated, isInterpolation, MARKER_MISMATCH, NormalisationError, normaliseLanes, spacingDeviation, validateReferences } from '../core/normalise';
+import type { Experiment, GrayImage, Lab, Lane, Marker, PreprocessStep, Rect } from '../core/types';
 import { EMPTY_META } from '../core/types';
 import { uid } from '../core/uid';
-import { listMarkers, saveExperiment, saveMarker } from '../storage/db';
+import { listMarkers, saveExperiment, saveMarker, storageErrorMessage } from '../storage/db';
+import { Autosaver, type AutosaveStatus } from '../storage/autosave';
+import { deleteEdit, holdEdit, saveEdit } from '../storage/edits';
 import { BandCopyPanel, type BandClipboard, type CopySettings } from './BandCopyPanel';
+import { CalibrationCheck } from './Calibration';
 import { CurveChart } from './Charts';
-import { encodeNormalised, experimentFromWork, type WorkState } from './experimentio';
+import { editFromWork, encodeNormalised, experimentFromWork, type WorkState } from './experimentio';
 import { GelCanvas, type Point, type PointerKind } from './GelCanvas';
+import { downloadText, safeFilename } from './imageio';
 import { LabSelect } from './Labs';
 import { LaneProfileStrip } from './LaneProfileStrip';
 import { LaneMetaEditor } from './LaneMetaEditor';
@@ -119,14 +123,20 @@ interface Props {
   labs: Lab[];
   initial: WorkState;
   startStep: number;
-  onClose: (savedId?: string) => void;
+  /** `copied`: the stored experiment had changed meanwhile, so this version was saved as a separate copy. */
+  onClose: (savedId?: string, copied?: boolean) => void;
+  /** Set to a function that keeps the unfinished work before leaving; false = stay in the assistant. */
+  leaveRef: RefObject<(() => Promise<boolean>) | null>;
 }
 
-export function Wizard({ labs, initial, startStep, onClose }: Props) {
+/** Step in which the lanes are defined: later steps need them. */
+const LANES_STEP = STEPS.findIndex((s) => s.id === 'lanes');
+
+export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
   const [work, setWork] = useState<WorkState>(initial);
   const [stepIndex, setStepIndex] = useState(startStep);
   const [maxStep, setMaxStep] = useState(Math.max(startStep, initial.lanes.length ? 6 : 0));
-  const [imageUndo, setImageUndo] = useState<{ image: GrayImage; preprocessing: PreprocessStep[] | null }[]>([]);
+  const [imageUndo, setImageUndo] = useState<{ image: GrayImage; preprocessing: PreprocessStep[] | null; darkBackground: boolean }[]>([]);
   const [past, setPast] = useState<Lane[][]>([]);
   const [future, setFuture] = useState<Lane[][]>([]);
   const [sel, setSel] = useState<Selection>({ laneId: null, band: null });
@@ -138,6 +148,8 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
   const [rollLight, setRollLight] = useState(!initial.darkBackground);
   const [gammaValue, setGammaValue] = useState(1);
   const [error, setError] = useState<string | null>(null);
+  /** Work that could not be saved in the browser, offered as a file. */
+  const [unsaved, setUnsaved] = useState<Experiment | null>(null);
   const [busy, setBusy] = useState(false);
   const [peakTolerance, setPeakTolerance] = useState(2);
   const [markers, setMarkers] = useState<Marker[]>([]);
@@ -151,6 +163,49 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
   const [bandRange, setBandRange] = useState<{ laneId: string; y0: number; y1: number } | null>(null);
   const drag = useRef<Drag | null>(null);
   const dragSnapshot = useRef<Lane[] | null>(null);
+  /** Lanes left by the last threshold change and the lanes it was applied to, to undo a slider movement as one change. */
+  const thresholdRun = useRef<{ lanes: Lane[]; ids: string } | null>(null);
+
+  // ---- Autosave: the unfinished work is kept apart from the stored experiment ---------------------
+  const [autosave, setAutosave] = useState<{ status: AutosaveStatus; error?: string }>({ status: 'saved' });
+  const [saver] = useState(
+    () =>
+      new Autosaver<{ work: WorkState; step: number }>(
+        async (v) => saveEdit(await editFromWork(v.work, v.step)),
+        (status, e) => setAutosave({ status, error: status === 'failed' ? storageErrorMessage(e) : undefined }),
+      ),
+  );
+  useEffect(() => {
+    if (work !== initial) saver.change({ work, step: stepIndex });
+  }, [work, stepIndex, initial, saver]);
+  useEffect(() => {
+    const release = holdEdit(initial.editId);
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') void saver.flush();
+    };
+    const onUnload = (e: BeforeUnloadEvent) => {
+      if (saver.status === 'saved') return;
+      void saver.flush();
+      e.preventDefault();
+    };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('beforeunload', onUnload);
+      void saver.flush().finally(release);
+    };
+  }, [initial.editId, saver]);
+
+  /** Keeps the unfinished work before leaving the assistant; false if the user prefers to stay. */
+  const leave = async () =>
+    (await saver.flush()) || window.confirm('Leave the assistant? Your latest changes could not be saved in this browser and will be lost.');
+  useEffect(() => {
+    leaveRef.current = leave;
+    return () => {
+      leaveRef.current = null;
+    };
+  });
 
   const step: StepId = STEPS[stepIndex].id;
   const { image, lanes, darkBackground } = work;
@@ -238,10 +293,15 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
     if (geometric && lanes.length > 0) {
       if (!window.confirm('Changing the geometry of the image removes the detected lanes and bands. Continue?')) return;
     }
-    setImageUndo((u) => [...u.slice(-19), { image, preprocessing: work.preprocessing }]);
+    setImageUndo((u) => [...u.slice(-19), { image, preprocessing: work.preprocessing, darkBackground }]);
+    // Inverting swaps bright and dark bands; going back to the original undoes the inversions made since.
+    const flips = record === null ? (work.preprocessing ?? []).filter((s) => s.op === 'invert').length : record.op === 'invert' ? 1 : 0;
+    const dark = flips % 2 ? !darkBackground : darkBackground;
+    setRollLight(!dark);
     setWork((w) => ({
       ...w,
       image: op(w.image),
+      darkBackground: dark,
       lanes: geometric ? [] : w.lanes,
       // Unknown history (experiments saved before it was recorded) stays unknown.
       preprocessing: record === null ? [] : w.preprocessing && [...w.preprocessing, record],
@@ -267,12 +327,14 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
     const prev = last.image;
     setImageUndo((u) => u.slice(0, -1));
     const sameSize = prev.width === image.width && prev.height === image.height;
-    setWork((w) => ({ ...w, image: prev, preprocessing: last.preprocessing, lanes: sameSize ? w.lanes : [] }));
+    setRollLight(!last.darkBackground);
+    setWork((w) => ({ ...w, image: prev, preprocessing: last.preprocessing, darkBackground: last.darkBackground, lanes: sameSize ? w.lanes : [] }));
     if (!sameSize) resetLaneHistory();
   };
 
-  /** Lane undo history no longer applies once the lanes are discarded. */
+  /** Once the lanes are discarded, their undo history no longer applies and later steps must be done again. */
   const resetLaneHistory = () => {
+    setMaxStep((m) => Math.min(m, LANES_STEP));
     setPast([]);
     setFuture([]);
     setSel({ laneId: null, band: null });
@@ -357,7 +419,7 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
     setChosenMarker(marker.id);
     setMarkerMode('existing');
     setMarkerPick(mw.map(() => true));
-    setWork((w) => ({ ...w, markerId: marker.id, referenceMw: mw }));
+    setWork((w) => ({ ...w, markerId: marker.id, referenceMw: mw, fitMethod: null }));
     return null;
   };
 
@@ -372,6 +434,16 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
         setError(err);
         return;
       }
+    }
+    // An image change that was drawn or previewed but not applied.
+    if (step === 'crop' && cropRect && cropRect.w >= 4 && cropRect.h >= 4) {
+      if (window.confirm('Apply the crop you have drawn?')) applyImageOp((img) => crop(img, cropRect), true, { op: 'crop', params: { ...cropRect } });
+    } else if (step === 'contrast' && (bc.brightness !== 0 || bc.contrast !== 0)) {
+      if (window.confirm('Apply the brightness and contrast you have set?'))
+        applyImageOp((img) => brightnessContrast(img, bc.brightness, bc.contrast), false, { op: 'brightnessContrast', params: { ...bc } });
+    } else if (step === 'other' && gammaValue !== 1) {
+      if (window.confirm('Apply the gamma you have set?')) applyImageOp((img) => gamma(img, gammaValue), false, { op: 'gamma', params: { gamma: gammaValue } });
+      setGammaValue(1);
     }
     setWork((w) => enterStep(index, w));
     const id = STEPS[index].id;
@@ -392,12 +464,36 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
     setMaxStep((m) => Math.max(m, index));
   };
 
+  /** Saves and closes the assistant; if the browser cannot store it, the work stays open and is offered as a file. */
+  const store = async (exp: Experiment) => {
+    try {
+      const saved = await saveExperiment(exp, work.base);
+      await saver.close();
+      // The work is saved: if its unfinished copy cannot be deleted, it can be discarded later.
+      await deleteEdit(work.editId).catch(() => {});
+      onClose(saved.id, saved.copied);
+    } catch (e) {
+      setUnsaved(exp);
+      setError(storageErrorMessage(e));
+    }
+  };
+
   const saveDraft = async () => {
+    setError(null);
     setBusy(true);
     try {
       await nextFrame();
-      await saveExperiment(await experimentFromWork(work, 'draft', stepIndex));
-      onClose(work.id);
+      if (work.finished) {
+        // The finished experiment stays as it is until the new analysis is finished.
+        saver.change({ work, step: stepIndex });
+        if (await saver.flush()) return onClose();
+        setUnsaved(await experimentFromWork(work, 'draft', stepIndex));
+        setError('Your changes could not be saved in this browser.');
+        return;
+      }
+      await store(await experimentFromWork(work, 'draft', stepIndex));
+    } catch (e) {
+      setError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -414,10 +510,9 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
     try {
       await nextFrame();
       const ordered = sortLanes(work.lanes);
-      const data = normaliseLanes(work.image, work.darkBackground, ordered, marker, work.referenceMw);
+      const data = normaliseLanes(work.image, work.darkBackground, ordered, calibrated(marker, work.fitMethod), work.referenceMw);
       const exp = await experimentFromWork({ ...work, lanes: ordered }, 'complete', stepIndex, await encodeNormalised(data));
-      await saveExperiment(exp);
-      onClose(exp.id);
+      await store(exp);
     } catch (e) {
       setError(e instanceof NormalisationError ? e.message : `Normalisation failed: ${(e as Error).message}`);
     } finally {
@@ -548,17 +643,20 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
 
   const setBackground = (dark: boolean) => {
     if (dark === darkBackground) return;
+    const edited = past.length > 0 || lanes.some((l) => l.isReference || l.bands.length > 0 || Object.values(l.meta).some(Boolean) || Object.values(l.extra ?? {}).some(Boolean));
+    if (edited && !window.confirm('Changing the background removes the lanes, their bands and their details, and detects the lanes again. Continue?')) return;
+    setRollLight(!dark);
     setWork((w) => ({ ...w, darkBackground: dark, lanes: [] }));
     resetLaneHistory();
   };
 
   const setThreshold = (ids: Set<string>, t: number) => {
-    setWork((w) => ({
-      ...w,
-      lanes: w.lanes.map((l) =>
-        ids.has(l.id) ? { ...l, threshold: t, bands: detectBands(profileOf(l), t, peakTolerance) } : l,
-      ),
-    }));
+    // Detecting again replaces bands picked by hand, so it can be undone (a whole slider movement at once).
+    const key = [...ids].join();
+    if (thresholdRun.current?.lanes !== lanes || thresholdRun.current.ids !== key) pushHistory(lanes);
+    const next = lanes.map((l) => (ids.has(l.id) ? { ...l, threshold: t, bands: detectBands(profileOf(l), t, peakTolerance) } : l));
+    thresholdRun.current = { lanes: next, ids: key };
+    setWork((w) => ({ ...w, lanes: next }));
   };
 
   // ---- Keyboard shortcuts ---------------------------------------------------------------------
@@ -834,10 +932,32 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
     return fitCurve(refs[0].bands, mw, newMarker.fitMethod);
   }, [step, markerMode, newMarker, refs]);
 
+  const calibration = useMemo(() => (chosen ? calibrated(chosen, work.fitMethod) : null), [chosen, work.fitMethod]);
   const existingFit = useMemo(
-    () => (step === 'markerModel' && chosen ? fitCurve(chosen.refPositions, chosen.mw, chosen.fitMethod) : null),
-    [step, chosen],
+    () => (step === 'markerModel' && calibration ? fitCurve(calibration.refPositions, calibration.mw, calibration.fitMethod) : null),
+    [step, calibration],
   );
+  const newCalibration = useMemo<Marker | null>(
+    () =>
+      newMarkerFit && refs[0]
+        ? {
+            id: '',
+            name: '',
+            mw: newMarker.mw.map(Number),
+            refWidth: refs[0].rect.w,
+            refHeight: refs[0].rect.h,
+            refPositions: refs[0].bands,
+            fitMethod: newMarker.fitMethod,
+          }
+        : null,
+    [newMarkerFit, newMarker, refs],
+  );
+
+  /** How far the bands of the gel are from the spacing of the chosen marker. */
+  const gelFit = useMemo(() => {
+    const picked = chosen?.refPositions.filter((_, i) => markerPick[i]) ?? [];
+    return step === 'markerModel' && refs[0] ? spacingDeviation(picked, refs[0].bands) : null;
+  }, [step, chosen, markerPick, refs]);
 
   const bandColourPicker = (
     <label className="field">
@@ -953,6 +1073,18 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
           <span className="value small">{l.bands.length}b</span>
         </div>
       ))}
+    </div>
+  );
+
+  const undoTools = (
+    <div className="row small">
+      <button onClick={undo} disabled={!past.length}>
+        Undo <span className="kbd">Ctrl+Z</span>
+      </button>
+      <button onClick={redo} disabled={!future.length}>
+        Redo <span className="kbd">R</span>
+      </button>
+      <span className="muted">Moving a threshold replaces bands picked by hand.</span>
     </div>
   );
 
@@ -1120,7 +1252,7 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
               Light background
             </label>
           </div>
-          {lanes.length > 0 && <p className="small muted">Lanes are already defined; changing the background detects them again.</p>}
+          {lanes.length > 0 && <p className="small muted">Lanes are already defined; changing the background removes them, with their bands and details, and detects them again.</p>}
         </>
       );
       break;
@@ -1197,6 +1329,7 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
             found; you can fine-tune them in the next step.
           </p>
           {thresholdSliders(refs)}
+          {undoTools}
           {profilePanel}
           <details>
             <summary className="small muted">Advanced</summary>
@@ -1205,7 +1338,7 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
               <input type="range" min={0} max={20} step={0.5} value={peakTolerance} onChange={(e) => setPeakTolerance(Number(e.target.value))} />
               <span className="value small">{peakTolerance}</span>
             </div>
-            <button className="small" style={{ marginTop: 6 }} onClick={() => setWork((w) => ({ ...w, lanes: detectFor(w.lanes, (l) => l.isReference) }))}>
+            <button className="small" style={{ marginTop: 6 }} onClick={() => commitLanes(detectFor(lanes, (l) => l.isReference))}>
               Detect marker bands again
             </button>
           </details>
@@ -1285,9 +1418,31 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
                       </label>
                     ))}
                   </div>
+                  {!isInterpolation(chosen) && (
+                    <label className="field">
+                      <span>Molecular weights from</span>
+                      <select
+                        value={work.fitMethod ?? ''}
+                        onChange={(e) => setWork((w) => ({ ...w, fitMethod: e.target.value === '' ? null : Number(e.target.value) }))}
+                      >
+                        <option value="">The curve stored in the marker</option>
+                        <option value={LOG_INTERPOLATION}>Interpolation between the marker bands (log scale)</option>
+                      </select>
+                    </label>
+                  )}
                   <CurveChart x={chosen.refPositions} y={chosen.mw} fit={existingFit} />
+                  {calibration && <CalibrationCheck marker={calibration} onInterpolate={() => setWork((w) => ({ ...w, fitMethod: LOG_INTERPOLATION }))} />}
+                  {gelFit !== null && gelFit > MARKER_MISMATCH && (
+                    <div className="alert warn small">
+                      The bands of the reference lanes are not spaced like those of this marker (they deviate by up to {gelFit.toFixed(0)}% of the
+                      gel). Check that it is the marker you loaded, and that the ticked bands are the ones visible.
+                    </div>
+                  )}
                   <span className="small muted">
-                    Model: {existingFit?.model.name} — R² = {existingFit?.rSquared.toFixed(4)}
+                    {calibration && isInterpolation(calibration)
+                      ? 'The curve passes through every marker band'
+                      : `Stored curve of this marker (not of your gel): ${existingFit?.model.name} — R² = ${existingFit?.rSquared.toFixed(4)}`}
+                    {gelFit !== null && ` · your gel deviates from it by up to ${gelFit.toFixed(1)}%`}
                   </span>
                 </>
               )}
@@ -1322,8 +1477,12 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
                 <>
                   <CurveChart x={refs[0].bands} y={newMarker.mw.map(Number)} fit={newMarkerFit} />
                   <span className="small muted">
-                    {newMarkerFit.model.formula} — R² = {newMarkerFit.rSquared.toFixed(4)}
+                    {newMarkerFit.model.formula}
+                    {!isInterpolation(newMarker) && ` — R² = ${newMarkerFit.rSquared.toFixed(4)}`}
                   </span>
+                  {newCalibration && (
+                    <CalibrationCheck marker={newCalibration} onInterpolate={() => setNewMarker((m) => ({ ...m, fitMethod: LOG_INTERPOLATION }))} />
+                  )}
                 </>
               )}
             </div>
@@ -1350,6 +1509,7 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
             />
             <span className="value small">{avg}</span>
           </div>
+          {undoTools}
           {bandColourPicker}
           {profilePanel}
           <details>
@@ -1359,7 +1519,7 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
               <input type="range" min={0} max={20} step={0.5} value={peakTolerance} onChange={(e) => setPeakTolerance(Number(e.target.value))} />
               <span className="value small">{peakTolerance}</span>
             </div>
-            <button className="small" style={{ marginTop: 6 }} onClick={() => setWork((w) => ({ ...w, lanes: detectFor(w.lanes, (l) => !l.isReference) }))}>
+            <button className="small" style={{ marginTop: 6 }} onClick={() => commitLanes(detectFor(lanes, (l) => !l.isReference))}>
               Detect bands again
             </button>
           </details>
@@ -1372,6 +1532,7 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
         <>
           <p className="instructions">Fine-tune the threshold of each lane.</p>
           {thresholdSliders(samples)}
+          {undoTools}
           {profilePanel}
         </>
       );
@@ -1480,21 +1641,45 @@ export function Wizard({ labs, initial, startStep, onClose }: Props) {
           </ul>
           <h3 style={{ margin: 0 }}>{STEPS[stepIndex].label}</h3>
           {panel}
-          {error && <div className="alert error small">{error}</div>}
         </div>
+        {error && (
+          <div className="alert error small side-error" role="alert">
+            {error}
+            {unsaved && (
+              <button
+                className="small"
+                style={{ marginTop: 6 }}
+                onClick={() =>
+                  downloadText(
+                    `${safeFilename(unsaved.name)}.gelj.json`,
+                    JSON.stringify({ format: 'gelj-web', version: 1, exportedAt: new Date().toISOString(), experiments: [unsaved], markers: markers.filter((m) => !m.builtin && m.id === unsaved.markerId), comparisons: [] }),
+                  )
+                }
+              >
+                Download a copy of this work
+              </button>
+            )}
+          </div>
+        )}
+        {autosave.status === 'failed' && (
+          <div className="alert warn small" role="alert">
+            Your changes are not being saved automatically. {autosave.error}
+          </div>
+        )}
         <div className="side-footer">
           <button onClick={() => goTo(stepIndex - 1)} disabled={stepIndex === 0 || busy}>
             ‹ Back
           </button>
           <button
-            onClick={() => {
-              if (window.confirm('Close the assistant? Unsaved changes will be lost (use "Save draft" to keep them).')) onClose();
+            onClick={async () => {
+              if (await leave()) onClose();
             }}
             disabled={busy}
+            title="Unfinished changes are kept: resume or discard them on the Experiments page"
           >
-            Cancel
+            Close
           </button>
-          <button onClick={saveDraft} disabled={busy} title="Save the unfinished analysis to resume it later">
+          <button onClick={saveDraft} disabled={busy} title={work.finished ? 'Keep these changes to resume them later; the finished experiment stays as it is until you press Finish' : 'Save the unfinished analysis to resume it later'}>
             Save draft
           </button>
           <span className="spacer" />

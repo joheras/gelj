@@ -3,7 +3,9 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { BUILTIN_MARKERS } from '../core/markers';
 import type { LibraryEntry } from '../core/identify';
 import type { Comparison, Experiment, Lab, Marker } from '../core/types';
-import { parseBackup } from './backup';
+import { uid } from '../core/uid';
+import { parseBackup, type BackupContents } from './backup';
+import { importConflicts, resolveImport, type ConflictPolicy, type ImportConflict } from './importplan';
 
 interface GelJDB extends DBSchema {
   experiments: { key: string; value: Experiment };
@@ -38,6 +40,9 @@ function db() {
 }
 
 const listeners = new Set<() => void>();
+/** Tells the other tabs of the app that the database changed, so that they do not work on old data. */
+const channel = typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('gelj-db') : null;
+if (channel) channel.onmessage = () => listeners.forEach((fn) => fn());
 
 /** Subscribe to any change in the database. */
 export function onChange(fn: () => void): () => void {
@@ -47,6 +52,7 @@ export function onChange(fn: () => void): () => void {
 
 function changed() {
   listeners.forEach((fn) => fn());
+  channel?.postMessage('changed');
 }
 
 export async function listExperiments(): Promise<Experiment[]> {
@@ -58,9 +64,28 @@ export async function getExperiment(id: string): Promise<Experiment | undefined>
   return (await db()).get('experiments', id);
 }
 
-export async function saveExperiment(e: Experiment): Promise<void> {
-  await (await db()).put('experiments', { ...e, updatedAt: Date.now() });
+/**
+ * Saves an experiment. `base` is the `updatedAt` of the version that was opened for editing: if the stored one
+ * is no longer that version (saved in another tab, or downloaded from Drive) it is left alone and the edited
+ * version is saved as a separate copy. Returns the id it was saved under.
+ */
+export async function saveExperiment(e: Experiment, base?: number | null): Promise<{ id: string; copied: boolean }> {
+  const tx = (await db()).transaction('experiments', 'readwrite');
+  const stored = await tx.store.get(e.id);
+  const copied = base !== undefined && !!stored && stored.updatedAt !== base;
+  const id = copied ? uid() : e.id;
+  await tx.store.put({ ...e, id, ...(copied ? { name: `${e.name} (edited copy)` } : {}), updatedAt: Math.max(Date.now(), (stored?.updatedAt ?? 0) + 1) });
+  await tx.done;
   changed();
+  return { id, copied };
+}
+
+/** Explains why something could not be saved, in particular a full disk. */
+export function storageErrorMessage(e: unknown): string {
+  const err = e as Error;
+  if (err?.name === 'QuotaExceededError') return 'There is no space left for GelJ Web in this browser. Export and delete old experiments, or free disk space, and try again.';
+  if (err?.name === 'VersionError') return 'GelJ Web was updated in another tab. Export a copy of your work and reload the page.';
+  return `It could not be saved in this browser: ${err?.message || String(e)}`;
 }
 
 export async function deleteExperiment(id: string): Promise<void> {
@@ -191,23 +216,92 @@ export async function exportBackup(experimentIds?: string[]): Promise<Backup> {
   return { format: 'gelj-web', version: 1, exportedAt: new Date().toISOString(), experiments, markers, comparisons, labs, library };
 }
 
-export async function importBackup(data: unknown): Promise<{ experiments: number; markers: number; comparisons: number; labs: number; library: number }> {
-  const b = parseBackup(data);
+/** Characters per backup file: well below the longest string browsers can read back (about 500 million). */
+const BACKUP_PART_SIZE = 200_000_000;
+
+/**
+ * The whole database as one or more JSON files, each a complete backup that can be imported on its own. Built
+ * record by record, because a single string with every image can exceed what the browser allows.
+ */
+export async function exportBackupFiles(partSize = BACKUP_PART_SIZE): Promise<Blob[]> {
   const d = await db();
-  const tx = d.transaction(['experiments', 'markers', 'comparisons', 'labs', 'library'], 'readwrite');
-  for (const e of b.experiments) await tx.objectStore('experiments').put(e);
-  for (const m of b.markers) await tx.objectStore('markers').put(m);
-  for (const c of b.comparisons) await tx.objectStore('comparisons').put(c);
-  for (const l of b.labs) await tx.objectStore('labs').put(l);
-  for (const r of b.library) await tx.objectStore('library').put(r);
+  const [markers, comparisons, labs, library, ids] = await Promise.all([
+    d.getAll('markers'),
+    d.getAll('comparisons'),
+    d.getAll('labs'),
+    d.getAll('library'),
+    d.getAllKeys('experiments'),
+  ]);
+  const { experiments: _none, ...rest }: Backup = { format: 'gelj-web', version: 1, exportedAt: new Date().toISOString(), experiments: [], markers, comparisons, labs, library };
+  void _none;
+  // Every file carries the markers, laboratories, etc., so that they can be imported in any order.
+  const head = JSON.stringify(rest).slice(0, -1);
+  const files: Blob[] = [];
+  let parts: BlobPart[] = [];
+  let size = 0;
+  const close = () => {
+    files.push(new Blob([`${head},"experiments":[`, ...parts, ']}'], { type: 'application/json' }));
+    parts = [];
+    size = 0;
+  };
+  for (const id of ids) {
+    const e = await d.get('experiments', id);
+    if (!e) continue;
+    const json = JSON.stringify(e);
+    if (parts.length && size + json.length > partSize) close();
+    parts.push(new Blob([parts.length ? ',' : '', json]));
+    size += json.length;
+  }
+  if (parts.length || files.length === 0) close();
+  return files;
+}
+
+export interface ImportCounts {
+  experiments: number;
+  markers: number;
+  comparisons: number;
+  labs: number;
+  library: number;
+}
+
+const STORES = ['experiments', 'markers', 'comparisons', 'labs', 'library'] as const;
+
+/** The records of a backup that exist in this browser with different contents. */
+export async function backupConflicts(data: unknown): Promise<ImportConflict[]> {
+  const b = parseBackup(data);
+  const tx = (await db()).transaction(STORES, 'readonly');
+  return importConflicts(b, await storedVersions(b, (store, id) => tx.objectStore(store).get(id)));
+}
+
+/** The stored versions of the records of a backup. */
+async function storedVersions(b: BackupContents, get: (store: StoreName, id: string) => Promise<unknown>): Promise<BackupContents> {
+  const out: BackupContents = { experiments: [], markers: [], comparisons: [], labs: [], library: [] };
+  for (const store of STORES)
+    for (const r of b[store]) {
+      const mine = await get(store, r.id);
+      if (mine) (out[store] as unknown[]).push(mine);
+    }
+  return out;
+}
+
+/** Imports a backup in one transaction; `policy` decides what happens to records that differ from the stored ones. */
+export async function importBackup(data: unknown, policy: ConflictPolicy = 'both'): Promise<ImportCounts> {
+  const b = parseBackup(data);
+  const tx = (await db()).transaction(STORES, 'readwrite');
+  const w = resolveImport(b, await storedVersions(b, (store, id) => tx.objectStore(store).get(id)), policy);
+  for (const e of w.experiments) await tx.objectStore('experiments').put(e);
+  for (const m of w.markers) await tx.objectStore('markers').put(m);
+  for (const c of w.comparisons) await tx.objectStore('comparisons').put(c);
+  for (const l of w.labs) await tx.objectStore('labs').put(l);
+  for (const r of w.library) await tx.objectStore('library').put(r);
   await tx.done;
   changed();
   return {
-    experiments: b.experiments.length,
-    markers: b.markers.length,
-    comparisons: b.comparisons.length,
-    labs: b.labs.length,
-    library: b.library.length,
+    experiments: w.experiments.length,
+    markers: w.markers.length,
+    comparisons: w.comparisons.length,
+    labs: w.labs.length,
+    library: w.library.length,
   };
 }
 

@@ -7,6 +7,8 @@ export interface ComparableLane {
   mw: number[];
   /** Normalised intensity profile. */
   profile: number[];
+  /** Coordinate on which the bands are matched, in the order of `mw` (see tolerance.ts); absent = the molecular weights. */
+  match?: number[];
 }
 
 export const SIMILARITY_METHODS: SimilarityMethod[] = [
@@ -180,9 +182,9 @@ export function laneDistance(
   if (isBandBased(method)) {
     const b1 = l1.mw.length;
     const b2 = l2.mw.length;
-    if (b1 === 0 && b2 === 0) return 0;
+    // Without bands there is no evidence of similarity, not even between two empty lanes.
     if (b1 === 0 || b2 === 0) return 1;
-    return bandDistance(method, b1, b2, commonBands(l1.mw, l2.mw, tolerance, optimisation));
+    return bandDistance(method, b1, b2, commonBands(l1.match ?? l1.mw, l2.match ?? l2.mw, tolerance, optimisation));
   }
   const n = Math.max(l1.profile.length, l2.profile.length);
   const x = resample(l1.profile, n);

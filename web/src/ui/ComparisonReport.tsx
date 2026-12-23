@@ -4,7 +4,8 @@ import { leafOrder, type ClusterNode } from '../core/cluster';
 import { extraFieldsOf, extraValue } from '../core/lanefields';
 import { chunk } from '../core/report';
 import { isBandBased } from '../core/similarity';
-import { labLabel, type Experiment, type Lab, type Lane, type Linkage, type Marker, type NormalisedLane, type OutputMode, type SimilarityMethod } from '../core/types';
+import { TOLERANCE_MODES, toleranceText } from '../core/tolerance';
+import { labLabel, type Experiment, type Lab, type Lane, type Linkage, type Marker, type NormalisedLane, type OutputMode, type SimilarityMethod, type ToleranceMode } from '../core/types';
 import type { DendroColours } from '../core/palette';
 import { BUILD } from './buildInfo';
 import { Dendrogram, type DendroCut, type DendroLeaf } from './Dendrogram';
@@ -19,8 +20,11 @@ export interface ComparisonResultData {
   tree: ClusterNode;
   coefficient: boolean;
   cophenetic: number;
-  /** Absolute band-matching tolerance (molecular-weight units). */
+  /** Absolute band-matching tolerance. */
   tolerance: number;
+  toleranceMode: ToleranceMode;
+  /** The similarities were computed from the band classes. */
+  bandClasses: boolean;
   leaves: DendroLeaf[];
   headers: string[];
   names: string[];
@@ -31,7 +35,7 @@ export interface ComparisonResultData {
 
 interface Props {
   result: ComparisonResultData;
-  /** Tolerance as entered (% of the molecular-weight range). */
+  /** Tolerance as entered (%). */
   tolerancePercent: number;
   output: OutputMode;
   cut: DendroCut | null;
@@ -82,11 +86,11 @@ export function ComparisonReport({ result: r, tolerancePercent, output, cut, sup
   const singletons = cut ? order.filter((i) => cut.sizes[cut.groups[i] - 1] < 2) : [];
 
   const cutText = cut ? (r.coefficient ? `${cut.label} similarity` : `distance ${cut.label}`) : 'None';
-  const toleranceText = bandBased ? `${tolerancePercent}% of the molecular-weight range (±${Number(r.tolerance.toPrecision(4))})` : 'Not applicable (curve-based measure)';
+  const tolerance = toleranceText(r.toleranceMode, tolerancePercent, r.tolerance);
   const methods = [
     `Lanes were compared with ${BUILD.name} ${BUILD.version}${BUILD.commit ? ` (commit ${BUILD.commit})` : ''}.`,
     bandBased
-      ? `Similarity between the ${r.entries.length} lanes was computed with the ${r.similarity} coefficient on band molecular weights, with a position tolerance of ${tolerancePercent}% of the molecular-weight range.`
+      ? `Similarity between the ${r.entries.length} lanes was computed with the ${r.similarity} coefficient on band ${r.toleranceMode === 'position' ? 'positions' : 'molecular weights'}, with a band tolerance of ${tolerancePercent}% ${TOLERANCE_MODES.find((m) => m.id === r.toleranceMode)!.unit}${r.bandClasses ? ', after grouping the bands of all the lanes into band classes' : ''}.`
       : `${r.coefficient ? 'Similarity' : 'Distance'} between the ${r.entries.length} lanes was computed from the densitometric curves with the ${r.similarity} measure.`,
     `The dendrogram was built with the ${r.linkage} method (cophenetic correlation ${r.cophenetic.toFixed(3)}).`,
     cut ? `Clusters were defined at a cut-off of ${cutText} (${clusters.length} clusters of two or more lanes, ${singletons.length} unclustered lanes).` : '',
@@ -101,7 +105,8 @@ export function ComparisonReport({ result: r, tolerancePercent, output, cut, sup
         <KeyValues
           rows={[
             ['Similarity measure', `${r.similarity} (${bandBased ? 'band-based' : 'densitometric curve'}${r.coefficient ? ', similarity coefficient' : ', distance'})`],
-            ['Band-matching tolerance', toleranceText],
+            ['Band-matching tolerance', bandBased ? tolerance : 'Not applicable (curve-based measure)'],
+            ...(bandBased ? ([['Bands matched', r.bandClasses ? 'By band classes, common to all the lanes' : 'Between each pair of lanes']] as [string, ReactNode][]) : []),
             ...extraSettings,
             ['Linkage', r.linkage],
             ['Cut-off', cutText],
@@ -234,7 +239,7 @@ export function ComparisonReport({ result: r, tolerancePercent, output, cut, sup
 
       <ReportSection title="6. Band-matching matrix">
         <p className="report-note">
-          {r.matching.classes.length} band classes (tolerance ±{Number(r.tolerance.toPrecision(4))}), headed by their mean molecular weight; ■ =
+          {r.matching.classes.length} band classes (tolerance {tolerance}), headed by their mean molecular weight; ■ =
           band present; Σ = bands of the lane. Lanes numbered as in section 2.
           {!bandBased ? ' The similarity measure is curve-based: this matrix is given for reference and was not used in the clustering.' : ''}
         </p>

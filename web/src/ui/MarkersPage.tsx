@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
-import { fitCurve, FIT_MODELS } from '../core/curvefit';
+import { fitCurve, FIT_MODELS, LOG_INTERPOLATION } from '../core/curvefit';
+import { isInterpolation } from '../core/normalise';
 import type { Experiment, Marker } from '../core/types';
 import { deleteMarker, saveMarker } from '../storage/db';
+import { CalibrationCheck } from './Calibration';
 import { CurveChart } from './Charts';
 
 interface Props {
@@ -58,6 +60,7 @@ function MarkerDetail({ marker, usedBy }: { marker: Marker; usedBy: number }) {
   const mw = draft.mw.map(Number);
   const valid = mw.every((v) => Number.isFinite(v) && v > 0);
   const fit = useMemo(() => (valid ? fitCurve(marker.refPositions, mw, draft.fitMethod) : null), [valid, marker, draft]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = useMemo(() => ({ ...marker, mw, fitMethod: draft.fitMethod }), [marker, draft]); // eslint-disable-line react-hooks/exhaustive-deps
   const readOnly = !!marker.builtin;
   const dirty = draft.name !== marker.name || draft.fitMethod !== marker.fitMethod || draft.mw.some((v, i) => Number(v) !== marker.mw[i]);
 
@@ -95,9 +98,12 @@ function MarkerDetail({ marker, usedBy }: { marker: Marker; usedBy: number }) {
       <CurveChart x={marker.refPositions} y={mw} fit={fit} />
       {fit && (
         <span className="small muted">
-          {fit.model.formula} — R² = {fit.rSquared.toFixed(4)}
+          {fit.model.formula}
+          {!isInterpolation(draft) && ` — R² = ${fit.rSquared.toFixed(4)}`}
         </span>
       )}
+      {valid && <CalibrationCheck marker={shown} onInterpolate={readOnly ? undefined : () => setDraft((d) => ({ ...d, fitMethod: LOG_INTERPOLATION }))} />}
+      {readOnly && <p className="small muted">The calibration can be chosen for each experiment in step 3.3 of the assistant.</p>}
       <div className="table-wrap">
         <table className="grid small">
           <thead>

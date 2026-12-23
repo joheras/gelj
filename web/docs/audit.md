@@ -54,7 +54,8 @@ is as valid as before.
   large gel). Usable; a LUT applied while building the RGBA buffer would roughly halve it.
 - **Saving a draft of a complete experiment** (Edit analysis → Save draft) stores it as a draft without
   normalised lanes, so its lanes leave the Compare page until it is finished again. Consistent with what
-  a draft is, but possibly surprising: a product decision.
+  a draft is, but possibly surprising: a product decision. **Since changed:** the finished experiment is kept and
+  the changes are stored apart until *Finish*.
 - **Storing images as Blobs** instead of base64 data URLs would save a further 25 % but changes the
   database schema and the backup format.
 - Molecular-weight fallback (bug 2) is not continuous with the model at the point where the model stops

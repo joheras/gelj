@@ -160,30 +160,59 @@ export function parseDelimited(text: string, delimiter?: string): ParsedTable {
   return { delimiter: d, rows: rows.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? '')) };
 }
 
+const UNIT = /\s*(bp|kbp|kb|mb|da|kda|%)$/i;
+
+/** What a comma followed by exactly three digits ("2,600") means. */
+export type CommaStyle = 'decimal' | 'thousands';
+
 /**
- * Parses a number written as `1200`, `1.2e3`, `1,5` (decimal comma), `850 bp` or `1.5kb`.
- * Units are dropped: `kb`/`bp` are only accepted so that cells like "850 bp" parse; scaling is the
- * mapping's job. Returns NaN for anything else.
+ * Parses a number written as `1200`, `1.2e3`, `1,5` (decimal comma), `2,600` (see `comma`), `850 bp` or `1.5kb`.
+ * Units are dropped here; `readBandTable` takes them into account. Returns NaN for anything else.
  */
-export function parseNumber(s: string): number {
-  let t = s.trim().replace(/\s*(bp|kb|kbp|mb|da|kda|%)$/i, '');
+export function parseNumber(s: string, comma: CommaStyle = 'decimal'): number {
+  let t = s.trim().replace(UNIT, '');
   if (t === '') return NaN;
-  if (/^[-+]?\d+,\d+$/.test(t)) t = t.replace(',', '.');
+  if (comma === 'thousands' && /^[-+]?[1-9]\d{0,2},\d{3}$/.test(t)) t = t.replace(',', '');
+  else if (/^[-+]?\d+,\d+$/.test(t)) t = t.replace(',', '.');
   else if (/^[-+]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) t = t.replace(/,/g, '');
   if (!/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t)) return NaN;
   return Number(t);
 }
 
-/** Splits a cell holding several bands ("1200; 850; 400", "1200|850", "1200 850"). */
-export function parseNumberList(s: string): number[] {
+/** The texts of the numbers in a cell holding several bands ("1200; 850; 400", "1200|850", "1.5 kb 850 bp"). */
+function splitList(s: string): string[] {
   const t = s.trim();
   if (t === '') return [];
-  const single = parseNumber(t);
-  if (!Number.isNaN(single)) return [single];
+  if (!Number.isNaN(parseNumber(t))) return [t];
   return t
+    .replace(/(\d)\s+(?=(?:bp|kbp|kb|mb)\b)/gi, '$1')
     .split(/[;|/]+|\s+|,\s+/)
-    .filter(Boolean)
-    .map(parseNumber);
+    .filter(Boolean);
+}
+
+/** Splits a cell holding several bands ("1200; 850; 400", "1200|850", "1200 850"). */
+export function parseNumberList(s: string, comma: CommaStyle = 'decimal'): number[] {
+  return splitList(s).map((x) => parseNumber(x, comma));
+}
+
+/**
+ * How the commas of some cells are to be read. "2,600" is ambiguous on its own: it is a thousand separator unless
+ * another number of the cells shows a decimal comma ("48,5", "0,850") or a unit in thousands ("1,234 kb").
+ * `ambiguous` tells that there are such numbers and nothing else to decide.
+ */
+export function guessComma(cells: string[]): { style: CommaStyle; ambiguous: boolean } {
+  const numbers = cells.flatMap(splitList).map((x) => ({ text: x.trim().replace(UNIT, ''), kilo: /k(b|bp|da)$|mb$|%$/i.test(x.trim()) }));
+  const threes = numbers.filter((n) => /^[-+]?[1-9]\d{0,2},\d{3}$/.test(n.text));
+  if (threes.length === 0) return { style: 'decimal', ambiguous: false };
+  const decimalComma = numbers.some((n) => /^[-+]?\d+,(\d{1,2}|\d{4,})$/.test(n.text) || /^[-+]?(0|\d{4,}),\d{3}$/.test(n.text)) || threes.some((n) => n.kilo);
+  const grouped = numbers.some((n) => /^[-+]?\d{1,3}(,\d{3})+\.\d+$|^[-+]?\d{1,3}(,\d{3}){2,}$/.test(n.text));
+  return { style: decimalComma && !grouped ? 'decimal' : 'thousands', ambiguous: !decimalComma && !grouped };
+}
+
+/** Base pairs in the unit written after a number, or null when there is none. */
+function unitFactor(s: string): number | null {
+  const u = /(kbp|kb|mb|bp)$/i.exec(s.trim())?.[1].toLowerCase();
+  return u === undefined ? null : u === 'bp' ? 1 : u === 'mb' ? 1e6 : 1000;
 }
 
 const SYNONYMS: Record<'lane' | 'reference' | 'band' | 'position' | MetaField, RegExp> = {
@@ -215,12 +244,15 @@ function findColumn(headers: string[], re: RegExp, taken: Set<number>, last = fa
  * brackets, as in GelJ desktop's population-genetics exports ("Locus1(2600.5)") or "B3 [1250 bp]".
  * NaN when the header is not a band class.
  */
-export function classHeaderValue(h: string): number {
-  const v = parseNumber(h);
+export function classHeaderValue(h: string, comma: CommaStyle = 'decimal'): number {
+  const v = parseNumber(h, comma);
   if (!Number.isNaN(v)) return v;
   const m = /[([]\s*([^()[\]]+?)\s*[)\]]\s*$/.exec(h);
-  return m ? parseNumber(m[1]) : NaN;
+  return m ? parseNumber(m[1], comma) : NaN;
 }
+
+/** The part of a band-class header that holds its value. */
+const classHeaderText = (h: string) => (Number.isNaN(parseNumber(h)) ? (/[([]\s*([^()[\]]+?)\s*[)\]]\s*$/.exec(h)?.[1] ?? '') : h);
 
 /** Columns whose header is a band class (see `classHeaderValue`). */
 export function numericHeaderColumns(headers: string[]): number[] {
@@ -266,7 +298,7 @@ export function guessMapping(t: ParsedTable, headerRow = guessHeaderRow(t)): Ban
     layout = 'matrix';
     bands = numericCols;
     // Band-class headers between 0 and 100 with decimals are probably positions (% of the gel).
-    const hv = numericCols.map((i) => classHeaderValue(headers[i]));
+    const hv = numericCols.map((i) => classHeaderValue(headers[i], guessComma(numericCols.map((k) => classHeaderText(headers[k]))).style));
     if (hv.every((v) => v <= 100) && hv.some((v) => !Number.isInteger(v))) values = 'position';
   } else {
     const numbered = headers.flatMap((h, i) => (!taken.has(i) && NUMBERED_BAND.test(norm(h)) ? [i] : []));
@@ -382,7 +414,25 @@ export function readBandTable(t: ParsedTable, m: BandTableMapping): BandTableRes
     return extra;
   };
 
-  const classValues = m.layout === 'matrix' ? m.bands.map((i) => classHeaderValue(headers[i] ?? '') * m.scale) : [];
+  const bandCells = m.layout === 'matrix' ? m.bands.map((i) => classHeaderText(headers[i] ?? '')) : body.flatMap((r) => m.bands.map((i) => r[i] ?? ''));
+  // Positions are percentages and kilobases are small numbers: a comma cannot separate thousands in them.
+  const guess = guessComma(bandCells);
+  const comma: CommaStyle = m.values === 'position' || m.scale !== 1 ? 'decimal' : guess.style;
+  if (guess.ambiguous && comma === 'thousands')
+    issues.push({ level: 'warning', message: 'Numbers such as "2,600" were read as thousands (2600). If the comma is a decimal one, write them with a point.' });
+  // Units written in the cells: when they differ, everything is converted to base pairs.
+  const written = bandCells.flatMap(splitList).map(unitFactor);
+  const factors = new Set(written.filter((f) => f !== null));
+  const mixed = m.values === 'mw' && factors.size > 1;
+  if (mixed) {
+    issues.push({ level: 'warning', message: 'The bands are in different units (bp, kb…); all of them were converted to base pairs.' });
+    if (written.includes(null)) issues.push({ level: 'warning', message: 'Some bands have no unit; they were read as base pairs.' });
+  } else if (m.values === 'mw' && m.scale === 1 && factors.size === 1 && !factors.has(1) && written.includes(null)) {
+    issues.push({ level: 'warning', message: 'Some bands are written in kb and others have no unit: check that they are all in the same unit.' });
+  }
+  const toValue = (text: string, v: number) => (mixed ? v * (unitFactor(text) ?? 1) : v * m.scale);
+
+  const classValues = m.layout === 'matrix' ? m.bands.map((i) => toValue(classHeaderText(headers[i] ?? ''), classHeaderValue(headers[i] ?? '', comma))) : [];
   if (m.layout === 'matrix') {
     const bad = m.bands.filter((_, k) => !(classValues[k] > 0)).map((i) => `"${headers[i] ?? ''}"`);
     if (bad.length) issues.push({ level: 'error', message: `Band-class columns must be headed by a positive number (e.g. 1250 or Locus3(1250)): ${bad.join(', ')}.` });
@@ -442,12 +492,12 @@ export function readBandTable(t: ParsedTable, m: BandTableMapping): BandTableRes
     for (const col of m.bands) {
       const raw = r[col] ?? '';
       if (raw === '') continue;
-      const vals = parseNumberList(raw);
-      vals.forEach((v) => {
+      splitList(raw).forEach((text) => {
+        const v = parseNumber(text, comma);
         if (!Number.isFinite(v)) issues.push({ level: 'error', message: `Line ${rowNo(i)}: "${raw}" is not a number.` });
         else if (v <= 0 && m.values === 'mw') issues.push({ level: 'error', message: `Line ${rowNo(i)}: molecular weight ${raw} must be positive.` });
         else if (v < 0) issues.push({ level: 'error', message: `Line ${rowNo(i)}: position ${raw} must not be negative.` });
-        else lane.values.push(v * m.scale);
+        else lane.values.push(toValue(text, v));
       });
     }
   });
@@ -459,6 +509,11 @@ export function readBandTable(t: ParsedTable, m: BandTableMapping): BandTableRes
     if (l.values.length === 0) issues.push({ level: 'warning', message: `Lane "${l.name}" has no bands.` });
     const dup = l.values.some((v, k) => k > 0 && v === l.values[k - 1]);
     if (dup) issues.push({ level: 'warning', message: `Lane "${l.name}" has repeated band values (doublets are kept).` });
+  }
+  if (m.values === 'mw') {
+    const all = lanes.flatMap((l) => l.values);
+    const [lo, hi] = [Math.min(...all), Math.max(...all)];
+    if (hi > 1000 * lo) issues.push({ level: 'warning', message: `The bands go from ${lo} to ${hi}: check the units and the decimal separator.` });
   }
   if (m.values === 'position') {
     const max = Math.max(0, ...lanes.flatMap((l) => l.values));
