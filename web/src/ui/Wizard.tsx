@@ -1,9 +1,10 @@
 // Analysis assistant, following GelJ's four-step workflow:
 // 1 pre-processing, 2 lane detection, 3 normalisation (markers), 4 band detection.
+import { parseWeights } from '../core/markers';
 import { BandEditor } from './BandEditor';
 import { LaneEditor } from './LaneEditor';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { bandsInRange, copyBands, profilePeaks, removeIndices, setBand, stepBand, toggleIndex, unionIndices } from '../core/bandedit';
+import { bandsInRange, copyBands, movedDoubts, profilePeaks, pruneDoubts, toggleDoubts, removeIndices, setBand, stepBand, toggleIndex, unionIndices } from '../core/bandedit';
 import { fitCurve, FIT_MODELS, LOG_INTERPOLATION } from '../core/curvefit';
 import { detectBands, detectLanes, laneProfile, makeLanes, suggestThreshold } from '../core/detect';
 import {
@@ -159,6 +160,8 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
   const [markerMode, setMarkerMode] = useState<'existing' | 'new'>('existing');
   const [chosenMarker, setChosenMarker] = useState<string | null>(initial.markerId);
   const [markerPick, setMarkerPick] = useState<boolean[]>([]);
+  const [pastedMw, setPastedMw] = useState('');
+  const [pasteError, setPasteError] = useState<string | null>(null);
   const [newMarker, setNewMarker] = useState({ name: '', mw: [] as string[], fitMethod: 2 });
   const [showProfile, setShowProfile] = useState(true);
   const [copySettings, setCopySettings] = useState<CopySettings>({ mapping: 'relative', snap: true, replace: false });
@@ -225,7 +228,7 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
 
   const commitLanes = (next: Lane[]) => {
     pushHistory(work.lanes);
-    setWork((w) => ({ ...w, lanes: next }));
+    setWork((w) => ({ ...w, lanes: next.map(pruneDoubts) }));
   };
 
   const undo = () => {
@@ -585,7 +588,9 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
         if (l.id !== laneId) return l;
         const bands = l.bands.slice();
         bands[index] = Math.max(0, Math.min(l.rect.h - 1, Math.round(y)));
-        return { ...l, bands };
+        // From where the drag began: on its way, the band can pass over others.
+        const start = dragSnapshot.current?.find((x) => x.id === laneId) ?? l;
+        return { ...l, bands, ...movedDoubts(start, start.bands[index], bands[index]) };
       }),
     }));
   };
@@ -680,7 +685,7 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
     // Detecting again replaces bands picked by hand, so it can be undone (a whole slider movement at once).
     const key = [...ids].join();
     if (thresholdRun.current?.lanes !== lanes || thresholdRun.current.ids !== key) pushHistory(lanes);
-    const next = lanes.map((l) => (ids.has(l.id) ? { ...l, threshold: t, bands: detectBands(profileOf(l), t, peakTolerance) } : l));
+    const next = lanes.map((l) => (ids.has(l.id) ? { ...l, threshold: t, bands: detectBands(profileOf(l), t, peakTolerance) } : l)).map(pruneDoubts);
     thresholdRun.current = { lanes: next, ids: key };
     setWork((w) => ({ ...w, lanes: next }));
   };
@@ -689,9 +694,14 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
   const stepRun = useRef<{ lanes: Lane[]; run: string } | null>(null);
   const changeLane = (id: string, patch: Partial<Lane>, run?: string) => {
     if (!run || stepRun.current?.lanes !== lanes || stepRun.current.run !== run) pushHistory(lanes);
-    const next = lanes.map((l) => (l.id === id ? { ...l, ...patch } : l));
+    const next = lanes.map((l) => (l.id === id ? pruneDoubts({ ...l, ...patch }) : l));
     stepRun.current = run ? { lanes: next, run } : null;
     setWork((w) => ({ ...w, lanes: next }));
+  };
+
+  const toggleDoubtful = (indices: number[]) => {
+    if (step !== 'bandPicking' || !selectedLane || !bandEditable(selectedLane) || indices.length === 0) return;
+    commitLanes(lanes.map((l) => (l.id === selectedLane.id ? toggleDoubts(l, indices) : l)));
   };
 
   // ---- Keyboard shortcuts ---------------------------------------------------------------------
@@ -718,6 +728,8 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
         if (selectedLane) setSel({ laneId: selectedLane.id, band: null, bands: selectedLane.bands.map((_, i) => i) });
       } else if (k === 'a' && !e.ctrlKey && !e.metaKey && (step === 'lanes' || pickingStep)) {
         setAddMode((m) => !m);
+      } else if (k === 'd' && !e.ctrlKey && !e.metaKey) {
+        toggleDoubtful(selectedBands(sel));
       } else if (k === 'delete' || k === 'backspace') {
         e.preventDefault();
         deleteSelected();
@@ -931,7 +943,11 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
           ctx.fillStyle = isSel ? SELECT_COLOUR : l.isReference ? REF_COLOUR : work.bandColour;
           ctx.globalAlpha = dim ? 0.35 : 1;
           const h = Math.max(2, (isSel ? 3 : 2) * px);
-          ctx.fillRect(r.x + 1 * px, r.y + b - h / 2, r.w - 2 * px, h);
+          if (l.uncertain?.includes(b)) {
+            // Doubtful bands are dashed.
+            const dash = (r.w - 2 * px) / 7;
+            for (let k = 0; k < 7; k += 2) ctx.fillRect(r.x + px + k * dash, r.y + b - h / 2, dash, h);
+          } else ctx.fillRect(r.x + 1 * px, r.y + b - h / 2, r.w - 2 * px, h);
         });
         ctx.globalAlpha = 1;
         if (bandRange?.laneId === l.id) {
@@ -1054,6 +1070,7 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
         name={lane.name}
         rect={lane.rect}
         bands={lane.bands}
+        uncertain={lane.uncertain}
         profile={profile}
         peaks={profilePeaks(profile, peakTolerance)}
         scale={scale}
@@ -1095,13 +1112,13 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
       onSet={(i, y) => {
         if (!tableLane) return;
         const r = setBand(tableLane.bands, i, y);
-        changeLane(tableLane.id, { bands: r.bands });
+        changeLane(tableLane.id, { bands: r.bands, ...movedDoubts(tableLane, tableLane.bands[i], y) });
         setSel({ laneId: tableLane.id, band: r.index });
       }}
       onStep={(i, d) => {
         if (!tableLane) return;
         const bands = stepBand(tableLane.bands, i, d, tableLane.rect.h);
-        if (bands !== tableLane.bands) changeLane(tableLane.id, { bands }, `${tableLane.id}#${i}`);
+        if (bands !== tableLane.bands) changeLane(tableLane.id, { bands, ...movedDoubts(tableLane, tableLane.bands[i], bands[i]) }, `${tableLane.id}#${i}`);
       }}
       onAdd={(y) => tableLane && addBand(tableLane, y)}
       onDelete={(i) => {
@@ -1109,6 +1126,7 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
         changeLane(tableLane.id, { bands: removeIndices(tableLane.bands, [i]) });
         setSel({ laneId: tableLane.id, band: null });
       }}
+      onDoubt={step === 'bandPicking' ? (i) => toggleDoubtful([i]) : undefined}
       onUndo={undo}
       onRedo={redo}
     />
@@ -1564,6 +1582,32 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
                   />
                 ))}
               </div>
+              <details className="small">
+                <summary>Paste a list of weights</summary>
+                <div className="stack" style={{ marginTop: 6 }}>
+                  <textarea
+                    rows={3}
+                    aria-label="List of weights"
+                    placeholder="From the largest to the smallest"
+                    value={pastedMw}
+                    onChange={(e) => {
+                      setPastedMw(e.target.value);
+                      setPasteError(null);
+                    }}
+                  />
+                  <button
+                    disabled={!pastedMw.trim()}
+                    onClick={() => {
+                      const mw = parseWeights(pastedMw, markerBandCount);
+                      setPasteError(typeof mw === 'string' ? mw : null);
+                      if (typeof mw !== 'string') setNewMarker((m) => ({ ...m, mw: mw.map(String) }));
+                    }}
+                  >
+                    Fill in the weights
+                  </button>
+                  <div role="alert">{pasteError && <div className="alert error small">{pasteError}</div>}</div>
+                </div>
+              </details>
               <label className="field">
                 <span>Migration model</span>
                 <select value={newMarker.fitMethod} onChange={(e) => setNewMarker({ ...newMarker, fitMethod: Number(e.target.value) })}>
@@ -1644,7 +1688,8 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
         <>
           <p className="instructions">
             Pick the bands of the non-marker lanes manually. Click a band to select it and drag it to move it; double-click (or press{' '}
-            <span className="kbd">a</span> and click) to add one. Shift/Ctrl-click or Shift-drag selects several bands, which can be copied to other lanes.
+            <span className="kbd">a</span> and click) to add one. Shift/Ctrl-click or Shift-drag selects several bands, which can be copied to other lanes. Press <span className="kbd">d</span> to mark
+            the selected bands as doubtful (dashed): comparisons ignore them.
           </p>
           {editTools('band')}
           {bandTable}

@@ -43,6 +43,8 @@ export interface Lane {
   threshold: number;
   /** Band positions, in pixels from the top of the lane rectangle. Sorted ascending. */
   bands: number[];
+  /** Positions (among `bands`) of the bands marked as doubtful, which comparisons leave out; absent = none. */
+  uncertain?: number[];
   meta: LaneMeta;
   /** Values of the experiment's user-defined fields (`Experiment.laneFields`), by field name; absent = none. */
   extra?: Record<string, string>;
@@ -77,6 +79,8 @@ export interface NormalisedLane {
   positions: number[];
   /** Molecular weight of each band. */
   mw: number[];
+  /** Indices of the doubtful bands; absent = none. */
+  uncertain?: number[];
 }
 
 /** Laboratory where a gel was run (as in GelJ, where each user belonged to a lab). */
@@ -193,6 +197,10 @@ export interface Comparison {
   comments: string;
   /** Dendrogram cut-off defining clusters (% similarity, or distance for distance measures); absent or null = none. */
   cutoff?: number | null;
+  /** Fields drawn as colour strips next to the dendrogram; absent = none. */
+  strips?: Comparison['fields'];
+  /** Field with the same value in all the lanes of an isolate (replicates); absent = each lane is an isolate. */
+  isolateField?: Comparison['fields'][number];
   /** Dendrogram colours (base and cluster colours); absent = default palette. */
   colours?: DendroColours;
 }

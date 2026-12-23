@@ -1,6 +1,7 @@
 // Pure helpers for manual band editing in the assistant: snapping to profile peaks, multi-selection of
 // bands and copying bands from one lane to others.
 import { findMaxima } from './peaks';
+import type { Lane } from './types';
 
 /** Vertical extent of a lane in the image (band positions are measured from `y`). */
 export interface LaneSpan {
@@ -172,4 +173,30 @@ export function nearestBand(bands: number[], y: number, radius: number): number 
     }
   });
   return best;
+}
+
+// ---- Doubtful bands ----------------------------------------------------------------------------
+
+/** The lane without the doubts about bands that it no longer has (markers cannot have any). */
+export function pruneDoubts(lane: Lane): Lane {
+  if (!lane.uncertain) return lane;
+  const kept = lane.isReference ? [] : lane.uncertain.filter((y) => lane.bands.includes(y));
+  if (kept.length === lane.uncertain.length && kept.length > 0) return lane;
+  const { uncertain: _u, ...rest } = lane;
+  void _u;
+  return kept.length ? { ...rest, uncertain: kept } : rest;
+}
+
+/** Doubtful bands of a lane after its band at `from` moves to `to`. */
+export function movedDoubts(lane: Lane, from: number, to: number): Pick<Lane, 'uncertain'> {
+  return lane.uncertain ? { uncertain: lane.uncertain.map((y) => (y === from ? to : y)) } : {};
+}
+
+/** Marks some bands as doubtful or, if all of them already are, as firm. */
+export function toggleDoubts(lane: Lane, indices: number[]): Lane {
+  const ys = indices.map((i) => lane.bands[i]).filter((y) => y !== undefined);
+  const now = new Set(lane.uncertain);
+  const all = ys.every((y) => now.has(y));
+  for (const y of ys) if (all) now.delete(y); else now.add(y);
+  return pruneDoubts({ ...lane, uncertain: [...now].sort((a, b) => a - b) });
 }

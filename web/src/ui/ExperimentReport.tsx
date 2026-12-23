@@ -74,6 +74,7 @@ export function ExperimentReport({ experiment: e, marker: storedMarker, lab, uns
   const [originalSize, setOriginalSize] = useState<{ width: number; height: number } | null>(null);
   const shownImages = images.map((img, i) => (i === 0 && originalSize ? { ...img, ...originalSize } : img));
 
+  const doubtful = lanes.reduce((s, l) => s + (normOf(l)?.uncertain?.length ?? 0), 0);
   const totalBands = lanes.filter((l) => !l.isReference).reduce((s, l) => s + (normOf(l)?.mw.length ?? 0), 0);
   const steps = e.preprocessing;
   const sameImage = e.originalImage === e.image;
@@ -99,7 +100,7 @@ export function ExperimentReport({ experiment: e, marker: storedMarker, lab, uns
     marker
       ? `Lanes were normalised with the ${marker.name} marker (${e.referenceMw.length} bands used) by interpolating the marker band positions across the gel and warping every lane with a cubic spline; molecular weights were computed ${interpolated ? 'by monotone cubic interpolation of the logarithm of the weight between the marker bands' : `with the ${fit?.model.name ?? 'fitted'} migration model${fit ? ` (${fit.model.formula}; R² = ${fit.rSquared.toFixed(4)})` : ''}`}.`
       : '',
-    `${totalBands} bands were detected in the ${lanes.length - refs.length} sample lanes.`,
+    `${totalBands} bands were detected in the ${lanes.length - refs.length} sample lanes${doubtful ? `, ${doubtful} of them marked as doubtful` : ''}.`,
   ]
     .filter(Boolean)
     .join(' ');
@@ -326,7 +327,7 @@ export function ExperimentReport({ experiment: e, marker: storedMarker, lab, uns
                       <tr key={i}>
                         <td className="num">{i + 1}</td>
                         <td className="num">{n.positions[i].toFixed(1)}</td>
-                        <td className="num">{mwText(mw)}</td>
+                        <td className="num">{mwText(mw)}{n.uncertain?.includes(i) ? ' ?' : ''}</td>
                       </tr>
                     ))
                   )}
@@ -335,7 +336,7 @@ export function ExperimentReport({ experiment: e, marker: storedMarker, lab, uns
             );
           })}
         </div>
-        <p className="report-note">Positions are measured from the top of the normalised lane ({e.normalised[0]?.height ?? '–'} px long).</p>
+        <p className="report-note">Positions are measured from the top of the normalised lane ({e.normalised[0]?.height ?? '–'} px long).{doubtful > 0 && ' ? = doubtful band, left out of comparisons.'}</p>
       </ReportSection>
 
       <ReportSection title={title('Image checksums')}>
@@ -394,7 +395,7 @@ function NormalisedGel({ lanes, normalised, marker }: { lanes: Lane[]; normalise
           <rect x={xs[i]} y={0} width={widths[i]} height={H} fill="none" stroke="#666" strokeWidth={0.5} />
           {n.positions.map((p, k) => {
             const y = (p / (n.height || refH)) * H;
-            return <line key={k} x1={xs[i] + widths[i]} x2={xs[i] + widths[i] + (lane.isReference ? 6 : 4)} y1={y} y2={y} stroke="#000" strokeWidth={lane.isReference ? 2 : 1.2} />;
+            return <line key={k} x1={xs[i] + widths[i]} x2={xs[i] + widths[i] + (lane.isReference ? 6 : 4)} y1={y} y2={y} stroke="#000" strokeWidth={lane.isReference ? 2 : 1.2} strokeDasharray={n.uncertain?.includes(k) ? '1.5 1' : undefined} />;
           })}
           <text x={xs[i] + widths[i] / 2} y={H + 10} fontSize={10} fill="#111" transform={`rotate(45 ${xs[i] + widths[i] / 2} ${H + 10})`}>
             {lane.name.length > 14 ? lane.name.slice(0, 13) + '…' : lane.name}

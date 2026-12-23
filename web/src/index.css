@@ -410,6 +410,10 @@ table.grid td input[type='text'] {
   overflow: auto;
 }
 
+table.grid tr.current td {
+  background: var(--accent-soft);
+}
+
 .edit-table th,
 .edit-table td {
   padding: 3px 4px;

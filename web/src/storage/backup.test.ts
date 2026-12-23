@@ -105,7 +105,7 @@ describe('backup import', () => {
           image: img,
           laneFields: ['Source', 'source', 7, 'Date'],
           lanes: [
-            { id: 'l1', rect: { x: 0, y: 0, w: 1, h: 1 }, extra: { Source: 'Blood', Date: 2021, Junk: [] } },
+            { id: 'l1', rect: { x: 0, y: 0, w: 1, h: 1 }, bands: [3, 7], uncertain: [7], extra: { Source: 'Blood', Date: 2021, Junk: [] } },
             { id: 'l2', rect: { x: 0, y: 0, w: 1, h: 1 }, extra: 'bad' },
           ],
         },
@@ -117,6 +117,8 @@ describe('backup import', () => {
     expect(a.laneFields).toEqual(['Source', 'Date']);
     expect(a.lanes[0].extra).toEqual({ Source: 'Blood', Date: '2021' });
     expect(a.lanes[1].extra).toBeUndefined();
+    expect(a.lanes[0].uncertain).toEqual([7]);
+    expect('uncertain' in a.lanes[1]).toBe(false);
     expect(old.laneFields).toBeUndefined();
     expect('extra' in old.lanes[0]).toBe(false);
     expect(b.comparisons[0].fields).toEqual(['lane', 'extra:Source']);
@@ -126,6 +128,18 @@ describe('backup import', () => {
     const c = { id: 'c', laneRefs: [], similarity: 'Dice', linkage: 'UPGMA' };
     const b = parseBackup({ format: 'gelj-web', comparisons: [{ ...c, cutoff: 85 }, { ...c, cutoff: null }, c] });
     expect(b.comparisons.map((x) => x.cutoff)).toEqual([85, null, undefined]);
+  });
+
+  it('keeps the colour strips of a comparison', () => {
+    const c = { id: 'c', laneRefs: [], similarity: 'Dice', linkage: 'UPGMA' };
+    const b = parseBackup({ format: 'gelj-web', comparisons: [['country', 'extra:Ward', 3], [3], 'bad', undefined].map((strips) => ({ ...c, strips })) });
+    expect(b.comparisons.map((x) => x.strips)).toEqual([['country', 'extra:Ward'], undefined, undefined, undefined]);
+  });
+
+  it('keeps the field that identifies the isolates of a comparison', () => {
+    const c = { id: 'c', laneRefs: [], similarity: 'Dice', linkage: 'UPGMA' };
+    const b = parseBackup({ format: 'gelj-web', comparisons: ['strain', 'extra:Isolate', 'bad', 3].map((isolateField) => ({ ...c, isolateField })) });
+    expect(b.comparisons.map((x) => x.isolateField)).toEqual(['strain', 'extra:Isolate', undefined, undefined]);
   });
 
   it('keeps the fields added by newer versions, but not known fields with invalid values', () => {

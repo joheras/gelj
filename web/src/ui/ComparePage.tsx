@@ -1,13 +1,17 @@
 import { csvCell } from '../core/csv';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { bandMatrixCsv, bandMatrixNexus, type BandMatching } from '../core/bandmatch';
+import { UNKNOWN_BAND, bandMatrixCsv, bandMatrixNexus, type BandMatching } from '../core/bandmatch';
 import { Bootstrap, bootstrapData } from '../core/bootstrap';
 import { cluster, copheneticCorrelation, dependsOnOrder, leafOrder, LINKAGES, toNewick, type ClusterNode } from '../core/cluster';
 import { rotate90 } from '../core/image';
+import { itolFiles } from '../core/itol';
+import { metaStrip, type MetaStrip } from '../core/metastrips';
+import { writeZip } from '../core/zip';
 import { extraFieldsOf, extraKey, extraName, extraValue, laneSearchText } from '../core/lanefields';
-import { distanceMatrix, isBandBased, isCoefficient, SIMILARITY_METHODS } from '../core/similarity';
+import { distanceMatrix, firmBands, isBandBased, isCoefficient, SIMILARITY_METHODS } from '../core/similarity';
 import {
   absoluteTolerance,
+  PULSENET,
   classDistances,
   comparable,
   laneClasses,
@@ -22,8 +26,9 @@ import type { Comparison, ExperimentInfo, Lab, Lane, Linkage, Marker, Normalised
 import { uid } from '../core/uid';
 import { onChange, deleteComparison, listComparisons, saveComparison } from '../storage/db';
 import { cutTree, similarityToHeight } from '../core/treecut';
+import { groupIsolates, simpsonText, summaryCutoffs, typing } from '../core/typing';
 import { isoDate } from '../core/expsearch';
-import { clusterColour, contrastText, DEFAULT_COLOURS, sameColours, type DendroColours } from '../core/palette';
+import { clusterColour, contrastText, DEFAULT_COLOURS, paletteOf, sameColours, type DendroColours } from '../core/palette';
 import { ColourEditor } from './ColourEditor';
 import { calibrationWarning } from './calibrations';
 import { ExperimentPicker, type PickerExperiment } from './ExperimentPicker';
@@ -34,6 +39,7 @@ import { dataURLToGray, downloadBlob, downloadText, grayToPng, safeFilename } fr
 import { OptimisePanel } from './OptimisePanel';
 import { loadStrips } from './strips';
 import { ToleranceField } from './ToleranceField';
+import { TypingPanel } from './TypingPanel';
 
 type Field = Comparison['fields'][number];
 
@@ -161,7 +167,9 @@ export function ComparePage({
   const [showValues, setShowValues] = useState(false);
   const [fitWidth, setFitWidth] = useState(true);
   const [result, setResult] = useState<Result | null>(null);
-  const [tab, setTab] = useState<'dendrogram' | 'matrix' | 'bands'>('dendrogram');
+  const [tab, setTab] = useState<'dendrogram' | 'matrix' | 'bands' | 'typing'>('dendrogram');
+  const [stripFields, setStripFields] = useState<Field[]>([]);
+  const [isolateField, setIsolateField] = useState<Field | null>(null);
   const [cutOn, setCutOn] = useState(false);
   const [cutoff, setCutoff] = useState(80);
   const [replicates, setReplicates] = useState(100);
@@ -234,6 +242,13 @@ export function ComparePage({
   const bandOnly = selectedEntries.filter((e) => e.norm.profile.length === 0).length;
   const calibrations = calibrationWarning(selectedEntries.map((e) => e.exp), isBandBased(similarity));
   const problem = isBandBased(similarity) ? toleranceProblem(toleranceMode, selectedEntries, markers) : null;
+  const pulseNet =
+    similarity === PULSENET.similarity &&
+    linkage === PULSENET.linkage &&
+    tolerance === PULSENET.tolerance.value &&
+    toleranceMode === PULSENET.tolerance.mode &&
+    optimisation === PULSENET.optimisation &&
+    !bandClasses;
   const positionValues = selectedEntries.filter((e) => e.exp.bandTable?.values === 'position').length;
 
   const run = async (opts?: Partial<Comparison>) => {
@@ -251,7 +266,7 @@ export function ComparePage({
     const keys = opts?.laneRefs ? new Set(opts.laneRefs) : selected;
     const all = entries.filter((e) => keys.has(e.key));
     // Without bands there is nothing to compare: two failed lanes are not two identical ones.
-    const chosen = isBandBased(sim) ? all.filter((e) => e.norm.mw.length > 0) : all;
+    const chosen = isBandBased(sim) ? all.filter((e) => firmBands(e.norm) > 0) : all;
     if (chosen.length < 2) {
       setError(all.length < 2 ? 'Select at least two lanes.' : 'Select at least two lanes with bands.');
       return;
@@ -286,6 +301,7 @@ export function ComparePage({
         labels: flds.map((f) => fieldValue(e, f)),
         image: images[i],
         positions: e.norm.positions.map((p) => p / e.norm.height),
+        uncertain: e.norm.uncertain,
       }));
       const headers = flds.map((f) => FIELDS.find(([k]) => k === f)?.[1] ?? extraName(f) ?? f);
       const tolText = isBandBased(sim) ? ` (tol. ${tol}%${toleranceSuffix(mode)}${opt > 0 ? `, opt. ${opt}%` : ''}${classes ? ', band classes' : ''})` : '';
@@ -346,6 +362,8 @@ export function ComparePage({
     setFields(c.fields);
     setSelected(new Set(c.laneRefs));
     setColours(c.colours ?? DEFAULT_COLOURS);
+    setIsolateField(c.isolateField ?? null);
+    setStripFields(c.strips ?? []);
     setOpened(c);
     run(old);
   };
@@ -375,6 +393,8 @@ export function ComparePage({
       fields: result?.fields ?? fields,
       comments: '',
       cutoff: cutOn ? cutoff : null,
+      ...(isolateField ? { isolateField } : {}),
+      ...(stripFields.length ? { strips: stripFields } : {}),
       ...(sameColours(colours, DEFAULT_COLOURS) ? {} : { colours }),
     };
     await saveComparison(c);
@@ -404,6 +424,66 @@ export function ComparePage({
     const c = cutTree(result.tree, height);
     return { height, groups: c.groups, sizes: c.sizes, label: result.coefficient ? `${cutoff}%` : `${cutoff}` };
   }, [result, cutOn, cutoff]);
+
+  const typed = useMemo(() => {
+    if (!result) return null;
+    // A marker is not an isolate.
+    const lanes = result.entries.flatMap((e, i) => (e.lane.isReference ? [] : [i]));
+    const values = isolateField ? result.entries.map((e) => fieldValue(e, isolateField)) : null;
+    const strains = groupIsolates(lanes, result.entries.map((e) => e.lane.meta.strain));
+    return { ...typing(result.dist, result.tree, lanes, values), repeatedStrains: isolateField ? 0 : strains.filter((g) => g.length > 1).length };
+  }, [result, isolateField]);
+  /** What can tell an isolate: not what many isolates share, such as the species. */
+  const isolateFields = FIELDS.filter(([k]) => k === 'strain' || k === 'lane' || extraName(k) !== null);
+
+  /** The strips chosen, with the value of every lane. */
+  const strips = useMemo(() => {
+    if (!result) return [];
+    const greyscale = paletteOf(colours) === 'greyscale';
+    return stripFields.map((f) => {
+      const values = result.entries.map((e) => fieldValue(e, f));
+      return { strip: metaStrip(FIELDS.find(([k]) => k === f)?.[1] ?? extraName(f) ?? f, values, greyscale), values };
+    });
+  }, [result, stripFields, colours, FIELDS]);
+  const drawnStrips = useMemo(() => strips.map((s) => s.strip), [strips]);
+
+  const exportItol = () => {
+    if (!result) return;
+    const all = [...strips];
+    if (cut) {
+      const shared = cut.sizes.flatMap((count, i) => (count >= 2 ? [{ label: `Cluster ${i + 1}`, colour: clusterColour(colours, i + 1), count }] : []));
+      const clusters: MetaStrip = {
+        header: 'Cluster',
+        colours: cut.groups.map((g) => (cut.sizes[g - 1] >= 2 ? clusterColour(colours, g) : null)),
+        legend: shared,
+        empty: cut.sizes.length - shared.length,
+      };
+      all.unshift({ strip: clusters, values: cut.groups.map((g) => `Cluster ${g}`) });
+    }
+    const files = itolFiles({ tree: result.tree, names: result.names, support: support ?? undefined, strips: all });
+    const encoder = new TextEncoder();
+    downloadBlob(`${base}-itol.zip`, new Blob([writeZip(files.map((f) => ({ path: f.name, bytes: encoder.encode(f.text) })))], { type: 'application/zip' }));
+  };
+
+  const exportTypingCsv = () => {
+    if (!result || !typed) return;
+    const current = cut ? cutoff : null;
+    const rows = [['cutoff', 'types', 'isolates', 'largest_type', 'simpson', 'ci_low', 'ci_high', 'isolates_with_replicates', 'replicates_separated'].join(',')];
+    for (const c of result.coefficient ? summaryCutoffs(current) : current === null ? [] : [current]) {
+      const t = typed.at(result.coefficient ? similarityToHeight(c) : c);
+      rows.push([c, t.types, typed.isolates.length, t.largest, t.d?.toFixed(4) ?? '', t.ci?.[0].toFixed(4) ?? '', t.ci?.[1].toFixed(4) ?? '', typed.replicates.length, t.split.length].join(','));
+    }
+    downloadText(`${base}-typing.csv`, rows.join('\n'), 'text/csv');
+  };
+
+  const exportReplicatesCsv = () => {
+    if (!result || !typed || !isolateField) return;
+    const value = (d: number) => (result.coefficient ? (100 * (1 - d)).toFixed(2) : d.toPrecision(6));
+    const rows = [['isolate', 'lanes', result.coefficient ? 'lowest_similarity' : 'largest_distance', 'mean', 'joined_at'].join(',')];
+    for (const r of typed.replicates)
+      rows.push([csvCell(fieldValue(result.entries[r.lanes[0]], isolateField)), csvCell(r.lanes.map((i) => result.names[i]).join('; ')), value(r.max), value(r.mean), value(r.join)].join(','));
+    downloadText(`${base}-replicates.csv`, rows.join('\n'), 'text/csv');
+  };
 
   const runBootstrap = () => {
     if (!result) return;
@@ -472,10 +552,13 @@ export function ComparePage({
         tolerancePercent={result.tolerancePercent}
         output={result.output}
         cut={cut}
+        typing={typed}
+        isolateField={isolateField && (FIELDS.find(([k]) => k === isolateField)?.[1] ?? extraName(isolateField) ?? isolateField)}
         support={support}
         replicates={bootReplicates}
         markers={markers}
         colours={colours}
+        strips={drawnStrips}
         extraSettings={
           result.optimisation > 0
             ? [['Optimisation', `Lanes may shift by up to ${toleranceText(result.toleranceMode, result.optimisationPercent, result.optimisation)} before their bands are matched`]]
@@ -537,7 +620,24 @@ export function ComparePage({
             />
           </div>
           <div className="card stack">
-            <h3>2. Settings</h3>
+            <div className="row">
+              <h3 style={{ margin: 0 }}>2. Settings</h3>
+              <span className="spacer" />
+              <button
+                className="small"
+                disabled={pulseNet}
+                title="Dice, UPGMA, tolerance of 1.5% and optimisation of 1.5% of the lane length, as PulseNet compares PFGE patterns"
+                onClick={() => {
+                  setSimilarity(PULSENET.similarity);
+                  setLinkage(PULSENET.linkage);
+                  setOwnTolerance(PULSENET.tolerance);
+                  setOptimisation(PULSENET.optimisation);
+                  setBandClasses(false);
+                }}
+              >
+                {pulseNet ? 'PulseNet settings in use' : 'Use PulseNet settings'}
+              </button>
+            </div>
             <label className="field">
               <span>Similarity measure</span>
               <select value={similarity} onChange={(e) => setSimilarity(e.target.value as SimilarityMethod)}>
@@ -655,7 +755,7 @@ export function ComparePage({
             </div>
             {optimising && (
               <OptimisePanel
-                lanes={selectedEntries.filter((e) => e.norm.mw.length > 0).map((e) => ({ ...comparable(toleranceMode, e), profile: [] }))}
+                lanes={selectedEntries.filter((e) => firmBands(e.norm) > 0).map((e) => ({ ...comparable(toleranceMode, e), profile: [] }))}
                 mode={toleranceMode}
                 classes={bandClasses}
                 method={similarity}
@@ -664,7 +764,7 @@ export function ComparePage({
                 groupOptions={FIELDS.filter(([k]) => k !== 'lane').map(([k, label]) => ({
                   key: k,
                   label,
-                  values: selectedEntries.filter((e) => e.norm.mw.length > 0).map((e) => fieldValue(e, k)),
+                  values: selectedEntries.filter((e) => firmBands(e.norm) > 0).map((e) => fieldValue(e, k)),
                 }))}
                 onApply={(t, o) => {
                   setOptimising(false);
@@ -762,6 +862,7 @@ export function ComparePage({
                 {cut && (
                   <span className="muted">
                     {cut.sizes.filter((k) => k >= 2).length} clusters · {cut.sizes.filter((k) => k < 2).length} unclustered
+                    {typed && ` · Simpson ${simpsonText({ d: typed.at(cut.height).d })}`}
                   </span>
                 )}
                 <span className="spacer" />
@@ -803,6 +904,23 @@ export function ComparePage({
               {tab === 'dendrogram' && (
                 <ColourEditor colours={colours} onChange={setColours} clusters={cut ? cut.sizes.flatMap((k, i) => (k >= 2 ? [i + 1] : [])) : []} />
               )}
+              {tab === 'dendrogram' && (
+                <details className="small">
+                  <summary>Colour strips{stripFields.length ? ` · ${drawnStrips.map((s) => s.header).join(', ')}` : ''}</summary>
+                  <div className="row" style={{ marginTop: 6 }} role="group" aria-label="Fields drawn as colour strips">
+                    {FIELDS.filter(([k]) => k !== 'lane' && k !== 'comments').map(([k, l]) => (
+                      <label className="check" key={k}>
+                        <input
+                          type="checkbox"
+                          checked={stripFields.includes(k)}
+                          onChange={(e) => setStripFields((f) => (e.target.checked ? FIELDS.map(([x]) => x).filter((x) => f.includes(x) || x === k) : f.filter((x) => x !== k)))}
+                        />
+                        {l}
+                      </label>
+                    ))}
+                  </div>
+                </details>
+              )}
               <div className="result-tabs">
                 <button className={tab === 'dendrogram' ? 'active' : ''} onClick={() => setTab('dendrogram')}>
                   Dendrogram
@@ -812,6 +930,9 @@ export function ComparePage({
                 </button>
                 <button className={tab === 'bands' ? 'active' : ''} onClick={() => setTab('bands')}>
                   Band matching
+                </button>
+                <button className={tab === 'typing' ? 'active' : ''} onClick={() => setTab('typing')}>
+                  Typing
                 </button>
                 <span className="spacer" />
                 {tab === 'dendrogram' ? (
@@ -825,10 +946,20 @@ export function ComparePage({
                     <button onClick={() => downloadText(`${base}.nwk`, `[${result.title.replace(/[[\]]/g, '')}]${toNewick(result.tree, result.names, support ?? undefined)}`, 'text/plain')}>
                       Newick
                     </button>
+                    <button onClick={exportItol} title="ZIP with the tree, the names, the clusters and the colour strips, to upload to itol.embl.de">
+                      iTOL
+                    </button>
                     {cut && <button onClick={exportClustersCsv}>Clusters CSV</button>}
                   </>
                 ) : tab === 'matrix' ? (
                   <button onClick={exportMatrixCsv}>CSV</button>
+                ) : tab === 'typing' ? (
+                  <>
+                    <button onClick={exportTypingCsv} disabled={!result.coefficient && !cut}>
+                      Cut-offs CSV
+                    </button>
+                    {!!typed?.replicates.length && <button onClick={exportReplicatesCsv}>Replicates CSV</button>}
+                  </>
                 ) : (
                   <>
                     <button onClick={exportBandsCsv}>CSV</button>
@@ -852,10 +983,29 @@ export function ComparePage({
                     cut={cut}
                     support={support}
                     colours={colours}
+                    strips={drawnStrips}
                   />
                 </div>
               ) : tab === 'matrix' ? (
                 <Matrix result={result} />
+              ) : tab === 'typing' ? (
+                typed && (
+                  <TypingPanel
+                    typing={typed}
+                    names={result.names}
+                    coefficient={result.coefficient}
+                    cutoff={cut ? cutoff : null}
+                    onCutoff={(c) => {
+                      setCutOn(true);
+                      setCutoff(c);
+                    }}
+                    fields={isolateFields}
+                    isolateField={isolateField}
+                    onIsolateField={setIsolateField}
+                    repeatedStrains={typed.repeatedStrains}
+                    isolateName={(i) => (isolateField ? fieldValue(result.entries[i], isolateField) : '')}
+                  />
+                )
               ) : (
                 <BandTable result={result} cut={cut} colours={colours} />
               )}
@@ -913,13 +1063,14 @@ function Matrix({ result }: { result: Result }) {
 function BandTable({ result, cut, colours }: { result: Result; cut: DendroCut | null; colours: DendroColours }) {
   const order = leafOrder(result.tree);
   const { classes, matrix } = result.matching;
-  const counts = classes.map((_, k) => matrix.reduce((s, row) => s + row[k], 0));
-  const polymorphic = counts.filter((c) => c > 0 && c < matrix.length).length;
+  const counts = classes.map((_, k) => matrix.reduce((s, row) => s + (row[k] === 1 ? 1 : 0), 0));
+  const polymorphic = classes.filter((_, k) => counts[k] > 0 && matrix.some((row) => row[k] === 0)).length;
+  const doubtful = matrix.some((row) => row.includes(UNKNOWN_BAND));
   return (
     <div className="stack">
       <span className="small muted">
         {classes.length} band classes ({polymorphic} polymorphic) · tolerance {toleranceText(result.toleranceMode, result.tolerancePercent, result.tolerance)} · columns headed by the mean
-        molecular weight of each class
+        molecular weight of each class{doubtful && ' · ? = doubtful band, not compared'}
       </span>
       <div className="table-wrap paper" style={{ maxHeight: '70vh' }}>
         <table className="matrix" style={{ borderCollapse: 'collapse' }}>
@@ -950,12 +1101,12 @@ function BandTable({ result, cut, colours }: { result: Result; cut: DendroCut | 
                     </td>
                   )}
                   {matrix[i].map((v, k) => (
-                    <td key={k} className="cell" style={{ background: v ? (colour ?? colours.bands) : '#f2f4f7', color: contrastText(colour ?? colours.bands), minWidth: 14 }} title={`${result.names[i]} · ${Number(classes[k].toPrecision(4))}: ${v ? 'present' : 'absent'}`}>
-                      {v ? '1' : ''}
+                    <td key={k} className="cell" style={{ background: v === 1 ? (colour ?? colours.bands) : '#f2f4f7', color: v === 1 ? contrastText(colour ?? colours.bands) : '#444', minWidth: 14 }} title={`${result.names[i]} · ${Number(classes[k].toPrecision(4))}: ${v === 1 ? 'present' : v ? 'doubtful' : 'absent'}`}>
+                      {v === 1 ? '1' : v ? '?' : ''}
                     </td>
                   ))}
                   <td className="small muted" style={{ textAlign: 'right' }}>
-                    {matrix[i].reduce((a, b) => a + b, 0)}
+                    {matrix[i].filter((v) => v === 1).length}
                   </td>
                 </tr>
               );

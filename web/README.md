@@ -34,9 +34,17 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
   - **Cut-off**: cut the dendrogram at a similarity (or distance) level to define clusters (e.g. PFGE
     pulsotypes); clusters are coloured, listed in a *Cluster* column, exported as CSV and saved with the
     comparison.
+  - **Typing summary**: number of types and Simpson's index of diversity (Hunter & Gaston), with its 95% interval (Grundmann et
+    al.), at several cut-offs; each isolate counts once when a field identifies its replicate lanes. A replicate table gives the
+    similarity between the lanes of each isolate and the highest cut-off that keeps them together. Exported as CSV and in the report.
   - **Editable colours**: palette presets (default, colour-blind safe Okabe–Ito, greyscale for print), base colours (branches,
     band ticks, node and bootstrap values, cut-off line) and one colour per cluster, saved with the comparison and used in the
     SVG/PNG exports and the report.
+  - **Doubtful bands** can be marked in the assistant; comparisons and identifications treat them as missing data.
+  - **PulseNet settings** with one click: Dice, UPGMA, tolerance and optimisation of 1.5% of the lane length. The H9812 size standard
+    is not built in; its sizes can be pasted when defining a marker.
+  - **Colour strips**: metadata fields drawn as columns of colours next to the dendrogram, with a legend, saved with the comparison.
+  - **iTOL export**: ZIP with the tree (Newick), labels, clusters and colour strips as iTOL annotation files.
   - **Bootstrap** support of the branches (band classes or blocks of the profile resampled with replacement),
     shown on the dendrogram and written in the Newick export.
   - **Band tolerance** as a percentage of the lane length (default for lanes with the same marker, 1.5%), of the weight of

@@ -50,7 +50,7 @@ function unknownFields(v: Obj, known: Record<string, true>): Obj {
 }
 
 // Typed with every field of the records, so that the compiler asks for the new ones.
-const LANE_FIELDS: Record<keyof Lane, true> = { id: true, name: true, rect: true, isReference: true, threshold: true, bands: true, meta: true, extra: true };
+const LANE_FIELDS: Record<keyof Lane, true> = { id: true, name: true, rect: true, isReference: true, threshold: true, bands: true, uncertain: true, meta: true, extra: true };
 const EXPERIMENT_FIELDS: Record<keyof Experiment, true> = {
   id: true, name: true, comments: true, createdAt: true, updatedAt: true, status: true, step: true, originalImage: true, image: true, width: true,
   height: true, darkBackground: true, markerId: true, referenceMw: true, lanes: true, normalised: true, bandColour: true, labId: true,
@@ -59,7 +59,7 @@ const EXPERIMENT_FIELDS: Record<keyof Experiment, true> = {
 const MARKER_FIELDS: Record<keyof Marker, true> = { id: true, name: true, mw: true, refWidth: true, refHeight: true, refPositions: true, fitMethod: true, builtin: true };
 const COMPARISON_FIELDS: Record<keyof Comparison, true> = {
   id: true, name: true, createdAt: true, laneRefs: true, similarity: true, linkage: true, tolerance: true, toleranceMode: true, bandClasses: true,
-  optimisation: true, output: true, fields: true, comments: true, cutoff: true, colours: true,
+  optimisation: true, output: true, fields: true, comments: true, cutoff: true, isolateField: true, strips: true, colours: true,
 };
 const LAB_FIELDS: Record<keyof Lab, true> = { id: true, name: true, city: true, country: true };
 const LIBRARY_FIELDS: Record<keyof LibraryEntry, true> = { id: true, type: true, comments: true, createdAt: true };
@@ -82,6 +82,7 @@ function lane(v: unknown): Lane {
     meta: Object.fromEntries(Object.keys(EMPTY_META).map((k) => [k, str(meta[k])])) as unknown as Lane['meta'],
     // User-defined fields: absent in older backups and in lanes without values.
     ...(extra ? { extra } : {}),
+    ...(isNumArray(v.uncertain) && v.uncertain.length ? { uncertain: v.uncertain } : {}),
   };
 }
 
@@ -97,6 +98,7 @@ function normalised(v: unknown): NormalisedLane {
     positions: v.positions,
     // JSON turns NaN into null.
     mw: v.mw.map((x) => (isNum(x) ? x : NaN)),
+    ...(isNumArray(v.uncertain) && v.uncertain.length ? { uncertain: v.uncertain } : {}),
   };
 }
 
@@ -194,6 +196,10 @@ function comparison(v: unknown): Comparison {
     fields: Array.isArray(v.fields) ? (v.fields.filter((f) => typeof f === 'string') as Comparison['fields']) : ['lane'],
     comments: str(v.comments),
     ...(v.cutoff === null || isNum(v.cutoff) ? { cutoff: v.cutoff } : {}),
+    ...(v.isolateField === 'strain' || v.isolateField === 'lane' || (typeof v.isolateField === 'string' && v.isolateField.startsWith('extra:'))
+      ? { isolateField: v.isolateField as Comparison['isolateField'] }
+      : {}),
+    ...(Array.isArray(v.strips) && v.strips.some((f) => typeof f === 'string') ? { strips: v.strips.filter((f) => typeof f === 'string') as Comparison['fields'] } : {}),
     ...(parseColours(v.colours) ? { colours: parseColours(v.colours) } : {}),
   };
 }

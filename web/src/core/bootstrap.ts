@@ -1,6 +1,7 @@
 // Bootstrap support of dendrogram branches: characters (band classes or profile points) are resampled
 // with replacement, the distance matrix and the tree are rebuilt, and every branch of the original tree
 // gets the percentage of replicates in which the same group of lanes appears.
+import { UNKNOWN_BAND } from './bandmatch';
 import { cluster, shuffled, type ClusterNode } from './cluster';
 import { seededRandom } from './random';
 import { isBandBased, laneDistance, resample } from './similarity';
@@ -18,13 +19,15 @@ export function binaryDistance(method: SimilarityMethod, x: number[], y: number[
   let a = 0; // both present
   let b = 0; // only in x
   let c = 0; // only in y
+  let unknown = 0; // doubtful in either: not compared
   for (let k = 0; k < x.length; k++) {
     const w = weights ? weights[k] : 1;
-    if (x[k] && y[k]) a += w;
+    if (x[k] === UNKNOWN_BAND || y[k] === UNKNOWN_BAND) unknown += w;
+    else if (x[k] && y[k]) a += w;
     else if (x[k]) b += w;
     else if (y[k]) c += w;
   }
-  if (a + b === 0 && a + c === 0) return 0;
+  if (a + b === 0 && a + c === 0) return unknown ? 1 : 0;
   if (a + b === 0 || a + c === 0) return 1;
   let s: number;
   switch (method) {

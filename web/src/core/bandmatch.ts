@@ -2,10 +2,15 @@
 // population-genetics and phylogenetics software.
 import { csvCell } from './csv';
 
+/** Value of the matrix where a lane has a doubtful band: missing data, written as `?`. */
+export const UNKNOWN_BAND = -1;
+
+const character = (v: number) => (v === UNKNOWN_BAND ? '?' : v);
+
 export interface BandMatching {
   /** Mean molecular weight of each band class, from largest to smallest. */
   classes: number[];
-  /** matrix[lane][class] = 1 when the lane has a band in that class. */
+  /** matrix[lane][class] = 1 when the lane has a band in that class, UNKNOWN_BAND when it only has a doubtful one. */
   matrix: number[][];
 }
 
@@ -36,10 +41,12 @@ function mergeGap(a: BandClass, b: BandClass, limit: number): number {
  * the closest centres are joined while that is possible (see `mergeGap`). A class never has two bands of a lane, and all
  * its bands are within `tolerance` of its mean, so two of them can be further apart than the tolerance.
  * When the bands are matched on another coordinate than their molecular weight, `weights` gives the latter.
+ * Doubtful bands (`uncertain`: their indices in each lane) do not form classes: they only make unknown the closest class
+ * within the tolerance.
  */
-export function matchBands(lanes: number[][], tolerance: number, weights: number[][] = lanes): BandMatching {
+export function matchBands(lanes: number[][], tolerance: number, weights: number[][] = lanes, uncertain: number[][] = []): BandMatching {
   const groups: BandClass[] = lanes
-    .flatMap((bands, lane) => bands.map((v, i) => ({ values: [v], sum: v, weights: [weights[lane][i]], lanes: new Set([lane]) })))
+    .flatMap((bands, lane) => bands.flatMap((v, i) => (uncertain[lane]?.includes(i) ? [] : [{ values: [v], sum: v, weights: [weights[lane][i]], lanes: new Set([lane]) }])))
     .sort((a, b) => b.sum - a.sum);
   // Rounding must not decide which bands match, nor which of two equal gaps goes first.
   const eps = 1e-9 * Math.max(tolerance, 1e-6);
@@ -61,10 +68,19 @@ export function matchBands(lanes: number[][], tolerance: number, weights: number
     if (best > 0) gaps[best - 1] = gapAfter(best - 1);
     gaps[best] = gapAfter(best);
   }
-  return {
-    classes: groups.map((g) => g.weights.reduce((x, y) => x + y, 0) / g.weights.length),
-    matrix: lanes.map((_, lane) => groups.map((g) => (g.lanes.has(lane) ? 1 : 0))),
-  };
+  const matrix: number[][] = lanes.map((_, lane) => groups.map((g) => (g.lanes.has(lane) ? 1 : 0)));
+  uncertain.forEach((indices, lane) => {
+    for (const i of indices) {
+      let best = -1;
+      let gap = limit;
+      groups.forEach((g, k) => {
+        const d = Math.abs(g.sum / g.values.length - lanes[lane][i]);
+        if (matrix[lane][k] === 0 && d <= gap) [best, gap] = [k, d];
+      });
+      if (best >= 0) matrix[lane][best] = UNKNOWN_BAND;
+    }
+  });
+  return { classes: groups.map((g) => g.weights.reduce((x, y) => x + y, 0) / g.weights.length), matrix };
 }
 
 function formatMw(v: number): string {
@@ -75,7 +91,7 @@ function formatMw(v: number): string {
 export function bandMatrixCsv(m: BandMatching, names: string[], extra: { header: string; values: string[] }[] = []): string {
   const q = csvCell;
   const head = [q('Lane'), ...extra.map((e) => q(e.header)), ...m.classes.map(formatMw)].join(',');
-  const rows = m.matrix.map((row, i) => [q(names[i]), ...extra.map((e) => q(e.values[i] ?? '')), ...row].join(','));
+  const rows = m.matrix.map((row, i) => [q(names[i]), ...extra.map((e) => q(e.values[i] ?? '')), ...row.map(character)].join(','));
   return [head, ...rows].join('\n');
 }
 
@@ -85,7 +101,7 @@ export function bandMatrixNexus(m: BandMatching, names: string[], note = ''): st
   const labels = m.classes.map((v) => q(`${formatMw(v)}`)).join(' ');
   return [
     '#NEXUS',
-    `[Band-matching table exported by GelJ Web${note ? ` (${note.replace(/[[\]]/g, '')})` : ''}: 1 = band present, 0 = absent]`,
+    `[Band-matching table exported by GelJ Web${note ? ` (${note.replace(/[[\]]/g, '')})` : ''}: 1 = band present, 0 = absent${m.matrix.some((r) => r.includes(UNKNOWN_BAND)) ? ', ? = doubtful' : ''}]`,
     'BEGIN TAXA;',
     `  DIMENSIONS NTAX=${names.length};`,
     `  TAXLABELS ${names.map(q).join(' ')};`,
@@ -95,7 +111,7 @@ export function bandMatrixNexus(m: BandMatching, names: string[], note = ''): st
     '  FORMAT DATATYPE=STANDARD SYMBOLS="01" MISSING=? GAP=-;',
     `  CHARLABELS ${labels};`,
     '  MATRIX',
-    ...m.matrix.map((row, i) => `    ${q(names[i])} ${row.join('')}`),
+    ...m.matrix.map((row, i) => `    ${q(names[i])} ${row.map(character).join('')}`),
     '  ;',
     'END;',
     '',

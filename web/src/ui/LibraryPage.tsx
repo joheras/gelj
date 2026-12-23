@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { isoDate } from '../core/expsearch';
 import { formatScore, hitsCsv, identify, summaryCsv, verdict, type Hit, type Identification, type IdentifySettings, type LibraryEntry } from '../core/identify';
 import { extraFieldsOf, extraKey, extraName, extraValue, laneSearchText, metadataColumns } from '../core/lanefields';
-import { isBandBased, isCoefficient, SIMILARITY_METHODS } from '../core/similarity';
+import { firmBands, isBandBased, isCoefficient, SIMILARITY_METHODS } from '../core/similarity';
 import { comparable, suggestTolerance, toleranceProblem, toleranceText, type Tolerance } from '../core/tolerance';
 import type { ExperimentInfo, Lab, Lane, Marker, NormalisedInfo, SimilarityMethod } from '../core/types';
 import { deleteLibraryEntries, saveLibraryEntries } from '../storage/db';
@@ -477,7 +477,7 @@ function Results({
   const queries = run.queries.map((x) => ({
     name: x.lane.name,
     fields: meta.values(x.lane.lane),
-    lane: { mw: x.lane.norm.mw, profile: x.lane.norm.profile },
+    lane: { mw: x.lane.norm.mw, profile: x.lane.norm.profile, uncertain: x.lane.norm.uncertain },
     result: x.result,
   }));
   const refName = (r: Ref) => r.lane.name;
@@ -519,7 +519,7 @@ function Results({
                     <td>{v.type ? <span className="badge ok">{v.type}</span> : <span className="badge warn">unidentified</span>}</td>
                     <td className="muted">{v.best ? `${v.best.type} · ${v.best.item.lane.name}` : '—'}</td>
                     <td>{v.best ? formatScore(v.best) : ''}</td>
-                    {bandBased && <td>{v.best && `${v.best.bands.pairs.length}/${x.lane.norm.mw.length}`}</td>}
+                    {bandBased && <td>{v.best && `${v.best.bands.pairs.length}/${firmBands(x.lane.norm)}`}</td>}
                     <td className="muted">{v.runnerUp ? `${v.runnerUp.type} (${formatScore(v.runnerUp)})` : '—'}</td>
                   </tr>
                 );
@@ -578,7 +578,7 @@ function Results({
                     {bandBased && (
                       <>
                         <td>
-                          {h.bands.pairs.length} <span className="muted">(lane {q.lane.norm.mw.length}, ref. {h.lane.mw.length})</span>
+                          {h.bands.pairs.length} <span className="muted">(lane {firmBands(q.lane.norm)}, ref. {firmBands(h.lane)})</span>
                         </td>
                         <td className="muted">{h.bands.queryOnly.map((i) => Number(q.lane.norm.mw[i].toPrecision(4))).join(', ')}</td>
                         <td className="muted">{h.bands.refOnly.map((i) => Number(h.lane.mw[i].toPrecision(4))).join(', ')}</td>
@@ -601,6 +601,9 @@ function SideBySide({ query, hits, bandBased }: { query: LaneEntry; hits: Hit<Re
   const H = 320;
   const strips = useStrips([query.exp, ...hits.map((h) => h.item.lane.exp)]);
   const matchedInQuery = new Set(hits[0]?.bands.pairs.map(([i]) => i));
+  const unmatchedInQuery = new Set(hits[0]?.bands.queryOnly);
+  /** True or false; null for the bands that are not compared (doubtful, or opposite a doubtful one). */
+  const status = (i: number, matched: Set<number>, unmatched: Set<number>) => (matched.has(i) ? true : unmatched.has(i) ? false : null);
   const column = (key: string, { key: ref, norm: n }: LaneEntry, label: string, sub: string, matched: (i: number) => boolean | null) => {
     const w = Math.max(24, (n.width / n.height) * H);
     return (
@@ -626,15 +629,16 @@ function SideBySide({ query, hits, bandBased }: { query: LaneEntry; hits: Hit<Re
   return (
     <div className="stack" style={{ gap: 6 }}>
       <span className="small muted">
-        Lane and closest references{bandBased && ' — green: band matched (lane vs. best match; each reference vs. the lane), red: unmatched'}
+        Lane and closest references{bandBased && ' — green: band matched (lane vs. best match; each reference vs. the lane), red: unmatched, blue: not compared (doubtful bands)'}
       </span>
       <div className="montage">
         <div style={{ display: 'flex', gap: 10 }}>
-          {column('query', query, query.lane.name, 'lane', (i) => (bandBased && hits.length ? matchedInQuery.has(i) : null))}
+          {column('query', query, query.lane.name, 'lane', (i) => (bandBased && hits.length ? status(i, matchedInQuery, unmatchedInQuery) : null))}
           <div style={{ width: 1, background: '#555' }} />
           {hits.map((h) => {
             const used = new Set(h.bands.pairs.map(([, j]) => j));
-            return column(h.item.entry.id, h.item.lane, h.type, formatScore(h), (j) => (bandBased ? used.has(j) : null));
+            const unused = new Set(h.bands.refOnly);
+            return column(h.item.entry.id, h.item.lane, h.type, formatScore(h), (j) => (bandBased ? status(j, used, unused) : null));
           })}
         </div>
       </div>

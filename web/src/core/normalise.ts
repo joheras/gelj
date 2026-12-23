@@ -16,6 +16,7 @@ export interface NormalisedLaneData {
   profile: number[];
   positions: number[];
   mw: number[];
+  uncertain?: number[];
 }
 
 export class NormalisationError extends Error {}
@@ -196,6 +197,7 @@ export function normaliseLanes(
     }
 
     const positions = lane.bands.map((b) => b * sf + shift(b * sf));
+    const uncertain = lane.isReference ? [] : lane.bands.flatMap((b, i) => (lane.uncertain?.includes(b) ? [i] : []));
     const mw = lane.isReference ? referenceMw.slice() : positions.map((p) => molecularWeight(model, marker, p));
     return {
       laneId: lane.id,
@@ -203,6 +205,7 @@ export function normaliseLanes(
       profile: rowProfile(warped, { x: 0, y: 0, w: W, h: H }, signal),
       positions,
       mw,
+      ...(uncertain.length ? { uncertain } : {}),
     };
   });
 }

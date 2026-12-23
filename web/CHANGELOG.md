@@ -13,6 +13,10 @@ Changes that can alter results are marked **[results]**.
 - **[results]** Bootstrap values are usually lower, because they no longer overstate the support.
 - **[results]** Lanes without bands are left out of band-based comparisons, and `2,600` is read as 2600 in band tables.
 - The error of the calibration is shown for each marker band, and interpolating between the bands can be chosen.
+- New *Typing* tab in comparisons: Simpson's index of diversity at several cut-offs, and similarity between the replicates of
+  each isolate, to justify the cut-off.
+- Bands can be marked as doubtful. Band-based comparisons and identifications treat them as missing data. **Older versions of
+  GelJ Web ignore the marks** and count those bands.
 
 ### Your work
 
@@ -31,6 +35,8 @@ Changes that can alter results are marked **[results]**.
   open the database afterwards** (JSON backups and Drive files keep their format).
 - Bands and lanes can be edited in a table with the keyboard, and the band table shows the weight of each band while it is
   moved.
+- One click sets the PulseNet comparison settings, and the weights of a new marker can be pasted as a list.
+- Metadata can be drawn as colour strips next to the dendrogram, and the dendrogram can be exported to iTOL with them.
 - Better contrast, names for every control, and dialogs that keep the keyboard focus.
 - The app also opens offline on servers that send `Vary: Origin` (GitHub Pages was not affected).
 - *Help* has the article to cite and a way to report problems with technical details.

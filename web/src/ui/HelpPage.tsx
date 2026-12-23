@@ -85,6 +85,13 @@ export function HelpPage() {
               them to the peaks of the target lane. This also works for the marker bands.
             </li>
             <li>
+              <b>Doubtful bands</b> — in step 4.3, tick <i>Doubtful</i> in the band table or press <span className="kbd">d</span> with some bands
+              selected. They are drawn dashed and stay in the analysis, but band-based comparisons and identifications treat them as missing
+              data: a doubtful band adds no match and no difference, and neither does a band of another lane that only matches it. In the band
+              matrix they are <i>?</i>. Curve-based measures ignore the marks. Decide by looking at the gel, not at the dendrogram: marking the
+              bands that do not match makes any two lanes look alike.
+            </li>
+            <li>
               <b>Laboratory</b> — in the last step (or later, from the experiment page) record the laboratory where the gel was run. Manage
               laboratories in the <i>Labs</i> section; the one marked as <i>my lab</i> is preselected for new experiments.
             </li>
@@ -130,6 +137,39 @@ export function HelpPage() {
               <b>Cut-off</b> — tick <i>Cut-off at</i> and give a similarity (e.g. 80% for PFGE pulsotypes) or, for Euclidean and Manhattan,
               a distance. Lanes joined above the cut-off form a cluster: its branches are coloured and its number appears in the{' '}
               <i>Cluster</i> column. <i>Clusters CSV</i> exports the assignment; the cut-off is saved with the comparison.
+            </li>
+            <li>
+              <b>Typing</b> — this tab gives the number of types and Simpson&apos;s index of diversity (the discriminatory index) at several
+              cut-offs. Marker lanes do not count. If some isolates are in several lanes, choose the field that identifies them, such as the
+              strain number: each isolate then counts once, and the <i>Replicates</i> table shows how similar its lanes are and the highest
+              cut-off that keeps them together. Replicates run in different gels are the best guide to choose a cut-off. The index describes
+              the method only if the isolates are unrelated.
+            </li>
+            <li>
+              <b>PulseNet settings</b> — this button sets the values with which PulseNet compares PFGE patterns: Dice, UPGMA, and a tolerance
+              and an optimisation of 1.5% of the lane length. All the lanes must be normalised with the same marker. The
+              optimisation makes the lanes look more alike, so a cut-off chosen without it can join different types: check it with replicates.
+              PulseNet uses{' '}
+              <i>Salmonella</i> Braenderup H9812 cut with XbaI, which is not among the built-in markers: define it once in step 3.3, pasting the
+              sizes given in{' '}
+              <a href="https://doi.org/10.1128/JCM.43.3.1045-1050.2005" target="_blank" rel="noreferrer">
+                Hunter et al. (2005)
+              </a>
+              , and choose it in your other gels.
+            </li>
+            <li>
+              <b>Colour strips</b> — open <i>Colour strips</i> above the dendrogram to draw metadata such as the country or your own fields
+              as columns of colours next to the tree, with their legend below. Each strip has at most nine colours (five in greyscale): with more
+              values, the most frequent ones get a colour and the others share a grey. The strips are in the exports and the report, and are
+              saved with the comparison.
+            </li>
+            <li>
+              <b>iTOL</b> — this button downloads a ZIP with the tree and its annotations (names, clusters and colour strips) for{' '}
+              <a href="https://itol.embl.de" target="_blank" rel="noreferrer">
+                iTOL
+              </a>
+              . Unzip it, upload <i>tree.nwk</i> there and drag the other files onto the tree. GelJ Web sends nothing: the names and metadata
+              leave your computer when you upload them.
             </li>
             <li>
               <b>Colours</b> — open <i>Colours</i> above the dendrogram to pick a palette (default, colour-blind safe, or greyscale for
@@ -345,6 +385,12 @@ export function HelpPage() {
               <tr>
                 <td>Double-click</td>
                 <td>Add a band at that position (band-picking steps)</td>
+              </tr>
+              <tr>
+                <td>
+                  <span className="kbd">d</span>
+                </td>
+                <td>Mark the selected bands as doubtful, or as firm again (step 4.3)</td>
               </tr>
               <tr>
                 <td>

@@ -3,7 +3,7 @@
 // and every setting gets a quality score — the cophenetic correlation of its dendrogram and, when the
 // lanes have a known grouping, the adjusted Rand index between that grouping and the cut-off clusters.
 import { cluster, copheneticCorrelation, type ClusterNode } from './cluster';
-import { bandDistance, isBandBased, sortedBands, sortedCommonBands, type ComparableLane } from './similarity';
+import { bandDistance, distanceMatrix, isBandBased, sortedBands, sortedCommonBands, type ComparableLane } from './similarity';
 import { absoluteTolerance, classDistances, laneClasses } from './tolerance';
 import { cutTree, similarityToHeight } from './treecut';
 import type { Linkage, SimilarityMethod, ToleranceMode } from './types';
@@ -133,7 +133,9 @@ export function evaluatePoint(ctx: ScanContext, tolerance: number, optimisation:
   const absolute = (percent: number) => absoluteTolerance(mode, ctx.lanes, percent);
   const dist = classes
     ? classDistances(method, laneClasses(ctx.lanes, absolute(tolerance)).matrix)
-    : bandDistanceMatrix(method, ctx.bands, absolute(tolerance), absolute(optimisation));
+    : ctx.lanes.some((l) => l.uncertain?.length)
+      ? distanceMatrix(method, ctx.lanes, absolute(tolerance), absolute(optimisation))
+      : bandDistanceMatrix(method, ctx.bands, absolute(tolerance), absolute(optimisation));
   const tree: ClusterNode = cluster(dist, linkage);
   const cophenetic = allEqual(dist) ? null : copheneticCorrelation(dist, tree);
   let ari: number | null = null;

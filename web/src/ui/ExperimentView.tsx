@@ -110,12 +110,13 @@ function ExperimentEditor({ experiment, markers, labs, library, onBack, onEdit, 
 
   const exportBands = () => {
     const q = csvCell;
-    const rows = [['laboratory', 'city', 'country', 'lane', 'reference', 'strain', 'genus', 'species', 'country', 'mlst', ...laneFields, 'band', 'position', 'molecular_weight'].map((h) => (/^[a-z_]+$/.test(h) ? h : q(h))).join(',')];
+    const doubtful = experiment.normalised.some((n) => n.uncertain?.length);
+    const rows = [['laboratory', 'city', 'country', 'lane', 'reference', 'strain', 'genus', 'species', 'country', 'mlst', ...laneFields, 'band', 'position', 'molecular_weight', ...(doubtful ? ['doubtful'] : [])].map((h) => (/^[a-z_]+$/.test(h) ? h : q(h))).join(',')];
     for (const l of lanes) {
       const n = experiment.normalised.find((x) => x.laneId === l.id);
       n?.mw.forEach((mw, i) =>
         rows.push(
-          [q(lab?.name ?? ''), q(lab?.city ?? ''), q(lab?.country ?? ''), q(l.name), l.isReference, q(l.meta.strain), q(l.meta.genus), q(l.meta.species), q(l.meta.country), q(l.meta.mlst), ...laneFields.map((f) => q(extraValue(l, f))), i + 1, n.positions[i].toFixed(2), mw.toFixed(3)].join(','),
+          [q(lab?.name ?? ''), q(lab?.city ?? ''), q(lab?.country ?? ''), q(l.name), l.isReference, q(l.meta.strain), q(l.meta.genus), q(l.meta.species), q(l.meta.country), q(l.meta.mlst), ...laneFields.map((f) => q(extraValue(l, f))), i + 1, n.positions[i].toFixed(2), mw.toFixed(3), ...(doubtful ? [n.uncertain?.includes(i) ? 1 : 0] : [])].join(','),
         ),
       );
     }
@@ -224,7 +225,7 @@ function ExperimentEditor({ experiment, markers, labs, library, onBack, onEdit, 
                       {n.positions.map((p, i) => (
                         <div
                           key={i}
-                          title={`${n.mw[i].toPrecision(4)}`}
+                          title={`${n.mw[i].toPrecision(4)}${n.uncertain?.includes(i) ? ' (doubtful)' : ''}`}
                           style={{
                             position: 'absolute',
                             left: -3,
@@ -232,6 +233,7 @@ function ExperimentEditor({ experiment, markers, labs, library, onBack, onEdit, 
                             top: (p / n.height) * H - 1,
                             height: 2,
                             background: l.isReference ? 'var(--ref)' : experiment.bandColour,
+                            opacity: n.uncertain?.includes(i) ? 0.45 : 1,
                           }}
                         />
                       ))}
@@ -269,7 +271,7 @@ function ExperimentEditor({ experiment, markers, labs, library, onBack, onEdit, 
                         )}
                       </td>
                       <td>{n?.mw.length ?? 0}</td>
-                      <td className="muted">{n?.mw.map((v) => v.toPrecision(4)).join(', ')}</td>
+                      <td className="muted">{n?.mw.map((v, i) => `${v.toPrecision(4)}${n.uncertain?.includes(i) ? '?' : ''}`).join(', ')}</td>
                       <td>
                         {n && !l.isReference && (
                           <button className="link" onClick={() => onIdentify([`${experiment.id}/${l.id}`])}>

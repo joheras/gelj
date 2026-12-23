@@ -131,5 +131,6 @@ export async function encodeNormalised(data: NormalisedLaneData[]): Promise<Norm
     profile: d.profile.map((v) => Math.round(v * 100) / 100),
     positions: d.positions,
     mw: d.mw,
+    ...(d.uncertain ? { uncertain: d.uncertain } : {}),
   }));
 }

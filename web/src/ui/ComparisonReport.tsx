@@ -2,8 +2,10 @@ import { useMemo, useState, type ReactNode } from 'react';
 import type { BandMatching } from '../core/bandmatch';
 import { leafOrder, type ClusterNode } from '../core/cluster';
 import { extraFieldsOf, extraValue } from '../core/lanefields';
+import type { MetaStrip } from '../core/metastrips';
 import { chunk } from '../core/report';
 import { isBandBased } from '../core/similarity';
+import { limitPercent, simpsonText, type Typing } from '../core/typing';
 import { TOLERANCE_MODES, toleranceText } from '../core/tolerance';
 import { labLabel, type ExperimentInfo, type Lab, type Lane, type Linkage, type Marker, type NormalisedInfo, type OutputMode, type SimilarityMethod, type ToleranceMode } from '../core/types';
 import type { DendroColours } from '../core/palette';
@@ -40,12 +42,17 @@ interface Props {
   tolerancePercent: number;
   output: OutputMode;
   cut: DendroCut | null;
+  typing: Typing | null;
+  /** Name of the field that identifies the isolate; null = each lane is one. */
+  isolateField: string | null;
   support: Map<ClusterNode, number> | null;
   /** Bootstrap replicates behind `support`. */
   replicates: number | null;
   markers: Marker[];
   /** Dendrogram colours (defaults when absent). */
   colours?: DendroColours;
+  /** Colour strips drawn next to the dendrogram. */
+  strips?: MetaStrip[];
   /** Further settings to list (e.g. how the tolerance was optimised). */
   extraSettings?: [string, ReactNode][];
   onClose: () => void;
@@ -63,7 +70,7 @@ const MATRIX_BLOCK = 22;
 const BAND_BLOCK = 40;
 
 /** Printable report of a comparison: settings, lanes, dendrogram, clusters and matrices. */
-export function ComparisonReport({ result: r, tolerancePercent, output, cut, support, replicates, markers, colours, extraSettings = [], onClose }: Props) {
+export function ComparisonReport({ result: r, tolerancePercent, output, cut, typing, isolateField, support, replicates, markers, colours, strips: metaStrips, extraSettings = [], onClose }: Props) {
   const [generated] = useState(() => new Date());
   const order = useMemo(() => leafOrder(r.tree), [r.tree]);
   const bandBased = isBandBased(r.similarity);
@@ -94,13 +101,25 @@ export function ComparisonReport({ result: r, tolerancePercent, output, cut, sup
 
   const cutText = cut ? (r.coefficient ? `${cut.label} similarity` : `distance ${cut.label}`) : 'None';
   const tolerance = toleranceText(r.toleranceMode, tolerancePercent, r.tolerance);
+  const types = cut && typing ? typing.at(cut.height) : null;
+  const similarity = (d: number) => (r.coefficient ? `${(100 * (1 - d)).toFixed(1)}%` : d.toPrecision(3));
+  const doubtful = r.entries.reduce((s, e) => s + (e.norm.uncertain?.length ?? 0), 0);
   const methods = [
     `Lanes were compared with ${BUILD.name} ${BUILD.version}${BUILD.commit ? ` (commit ${BUILD.commit})` : ''}.`,
     bandBased
       ? `Similarity between the ${r.entries.length} lanes was computed with the ${r.similarity} coefficient on band ${r.toleranceMode === 'position' ? 'positions' : 'molecular weights'}, with a band tolerance of ${tolerancePercent}% ${TOLERANCE_MODES.find((m) => m.id === r.toleranceMode)!.unit}${r.bandClasses ? ', after grouping the bands of all the lanes into band classes' : ''}.`
       : `${r.coefficient ? 'Similarity' : 'Distance'} between the ${r.entries.length} lanes was computed from the densitometric curves with the ${r.similarity} measure.`,
+    bandBased && doubtful
+      ? `${doubtful} band${doubtful === 1 ? '' : 's'} marked as doubtful ${doubtful === 1 ? 'was' : 'were'} treated as missing data: neither ${doubtful === 1 ? 'it' : 'they'} nor the bands of the other lanes that only matched ${doubtful === 1 ? 'it' : 'them'} were counted.`
+      : '',
     `The dendrogram was built with the ${r.linkage} method (cophenetic correlation ${r.cophenetic.toFixed(3)}).`,
     cut ? `Clusters were defined at a cut-off of ${cutText} (${clusters.length} clusters of two or more lanes, ${singletons.length} unclustered lanes).` : '',
+    types?.d !== undefined && typing
+      ? `The discriminatory index (Simpson's index of diversity) at that cut-off was ${simpsonText(types)}, with ${types.types} types among ${typing.isolates.length} isolates${isolateField ? ` (lanes with the same ${isolateField.toLowerCase()} counted once)` : ''}.`
+      : '',
+    typing?.replicates.length
+      ? `Replicate lanes of ${typing.replicates.length} isolates had a ${r.coefficient ? 'similarity of at least' : 'distance of at most'} ${similarity(Math.max(...typing.replicates.map((x) => x.max)))}.`
+      : '',
     support && replicates ? `Branch support was estimated with ${replicates} bootstrap replicates.` : '',
   ]
     .filter(Boolean)
@@ -166,7 +185,7 @@ export function ComparisonReport({ result: r, tolerancePercent, output, cut, sup
                   {extraFields.map((f) => (
                     <td key={`extra:${f}`}>{extraValue(e.lane, f)}</td>
                   ))}
-                  <td className="num">{e.norm.mw.length}</td>
+                  <td className="num">{e.norm.mw.length}{e.norm.uncertain?.length ? ` (${e.norm.uncertain.length} doubtful)` : ''}</td>
                   {cut && <td className="num">{cut.sizes[cut.groups[i] - 1] >= 2 ? cut.groups[i] : '–'}</td>}
                 </tr>
               );
@@ -189,6 +208,7 @@ export function ComparisonReport({ result: r, tolerancePercent, output, cut, sup
             cut={cut}
             support={support}
             colours={colours}
+            strips={metaStrips}
           />
         </div>
         <p className="report-note">
@@ -232,6 +252,41 @@ export function ComparisonReport({ result: r, tolerancePercent, output, cut, sup
                 )}
               </tbody>
             </table>
+            {types && typing && (
+              <p>
+                Simpson&apos;s index of diversity: <b>{simpsonText(types)}</b>, with {types.types} types among {typing.isolates.length} isolates
+                {isolateField ? ` (lanes with the same ${isolateField.toLowerCase()} are one isolate)` : ' (each lane is an isolate)'}, markers left out.
+                {types.split.length > 0 && ` The cut-off separates lanes of ${types.split.length} isolate${types.split.length === 1 ? '' : 's'}; each counts in the cluster with most of its lanes.`}
+              </p>
+            )}
+          </>
+        )}
+        {typing && typing.limit !== null && (
+          <>
+            <p>
+              Replicates of the same isolate; {r.coefficient ? `cut-offs up to ${limitPercent(typing.limit)}%` : `cut-offs from ${Math.ceil(typing.limit * 1000) / 1000}`} keep
+              them together.
+            </p>
+            <table className="report-table">
+              <thead>
+                <tr>
+                  <th>Lanes of the isolate</th>
+                  <th>{r.coefficient ? 'Lowest similarity' : 'Largest distance'}</th>
+                  <th>Mean</th>
+                  <th>Joined at</th>
+                </tr>
+              </thead>
+              <tbody>
+                {typing.replicates.map((x) => (
+                  <tr key={x.lanes[0]}>
+                    <td>{x.lanes.map((i) => r.names[i]).join('; ')}</td>
+                    <td className="num">{similarity(x.max)}</td>
+                    <td className="num">{similarity(x.mean)}</td>
+                    <td className="num">{similarity(x.join)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </>
         )}
       </ReportSection>
@@ -247,7 +302,7 @@ export function ComparisonReport({ result: r, tolerancePercent, output, cut, sup
       <ReportSection title="6. Band-matching matrix">
         <p className="report-note">
           {r.matching.classes.length} band classes (tolerance {tolerance}), headed by their mean molecular weight; ■ =
-          band present; Σ = bands of the lane. Lanes numbered as in section 2.
+          band present{doubtful > 0 && ', ? = doubtful band, not compared'}; Σ = bands of the lane{doubtful > 0 && ' that count'}. Lanes numbered as in section 2.
           {!bandBased ? ' The similarity measure is curve-based: this matrix is given for reference and was not used in the clustering.' : ''}
         </p>
         <BandMatrix result={r} order={order} />
@@ -334,9 +389,9 @@ function BandMatrix({ result: r, order }: { result: ComparisonResultData; order:
                   {pos.get(i)}. {r.names[i]}
                 </th>
                 {cols.map((k) => (
-                  <td key={k}>{matrix[i][k] ? '■' : ''}</td>
+                  <td key={k}>{matrix[i][k] === 1 ? '■' : matrix[i][k] ? '?' : ''}</td>
                 ))}
-                <td className="num">{matrix[i].reduce((s, v) => s + v, 0)}</td>
+                <td className="num">{matrix[i].filter((v) => v === 1).length}</td>
               </tr>
             ))}
           </tbody>

@@ -19,8 +19,14 @@ export const TOLERANCE_MODES: { id: ToleranceMode; label: string; unit: string; 
   { id: 'position', label: '% of the lane length (same marker only)', unit: 'of the lane length', start: 1.5 },
 ];
 
+/**
+ * Settings of PulseNet to compare PFGE patterns ("Performing Comparisons in BioNumerics", PulseNet International:
+ * Dice, UPGMA, optimisation 1.5 % and position tolerance 1.5 %, as in BioNumerics, of the length of the lane).
+ */
+export const PULSENET = { similarity: 'Dice', linkage: 'UPGMA', tolerance: { value: 1.5, mode: 'position' }, optimisation: 1.5 } as const;
+
 export interface BandLane {
-  norm: Pick<NormalisedLane, 'mw' | 'positions' | 'height' | 'profile'>;
+  norm: Pick<NormalisedLane, 'mw' | 'positions' | 'height' | 'profile' | 'uncertain'>;
   exp: Pick<Experiment, 'markerId' | 'bandTable'>;
 }
 
@@ -66,6 +72,7 @@ export function suggestTolerance(lanes: BandLane[], markers: Marker[]): Toleranc
 /** Lane ready to be compared with `mode` (see toleranceProblem). */
 export function comparable(mode: ToleranceMode, { norm, exp }: BandLane): ComparableLane {
   const lane: ComparableLane = { mw: norm.mw, profile: norm.profile };
+  if (norm.uncertain?.length) lane.uncertain = norm.uncertain;
   if (mode === 'relative') lane.match = norm.mw.map(Math.log);
   if (mode === 'position') lane.match = exp.bandTable ? norm.mw.map((v) => -v) : norm.positions.map((p) => (-100 * p) / norm.height);
   return lane;
@@ -103,5 +110,5 @@ export function largestDifference(a: number[][], b: number[][]): number {
 
 /** Band classes of lanes compared with any mode, headed by their mean molecular weight. */
 export function laneClasses(lanes: ComparableLane[], tolerance: number) {
-  return matchBands(lanes.map((l) => l.match ?? l.mw), tolerance, lanes.map((l) => l.mw));
+  return matchBands(lanes.map((l) => l.match ?? l.mw), tolerance, lanes.map((l) => l.mw), lanes.map((l) => l.uncertain ?? []));
 }

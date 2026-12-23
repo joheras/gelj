@@ -1,4 +1,4 @@
-// Minimal ZIP reader (stored and deflated entries) for archives written by java.util.zip, such as the
+// Minimal ZIP writer, and reader (stored and deflated entries) for archives written by java.util.zip, such as the
 // backups and experiment exports of desktop GelJ. Inflation uses the platform's DecompressionStream.
 
 export interface ArchiveFile {
@@ -40,6 +40,71 @@ async function inflateRaw(data: Uint8Array, limit: number): Promise<Uint8Array> 
     o += c.length;
   }
   return out;
+}
+
+/** Writes a ZIP archive, without compression. */
+export function writeZip(files: ArchiveFile[]): Uint8Array<ArrayBuffer> {
+  const parts: Uint8Array[] = [];
+  const central: Uint8Array[] = [];
+  const add = (list: Uint8Array[], size: number, fill: (v: DataView) => void) => {
+    const b = new Uint8Array(size);
+    fill(new DataView(b.buffer));
+    list.push(b);
+  };
+  let offset = 0;
+  for (const f of files) {
+    const name = new TextEncoder().encode(f.path);
+    const crc = crc32(f.bytes);
+    /** Version needed, UTF-8 names, stored, 1 January 1980, checksum, sizes, name length: the same in both headers. */
+    const common = (v: DataView, at: number) => {
+      v.setUint16(at, 20, true);
+      v.setUint16(at + 2, 0x800, true);
+      v.setUint16(at + 8, 0x21, true);
+      v.setUint32(at + 10, crc, true);
+      v.setUint32(at + 14, f.bytes.length, true);
+      v.setUint32(at + 18, f.bytes.length, true);
+      v.setUint16(at + 22, name.length, true);
+    };
+    const start = offset;
+    add(parts, 30, (v) => {
+      v.setUint32(0, LOCAL, true);
+      common(v, 4);
+    });
+    parts.push(name, f.bytes);
+    offset += 30 + name.length + f.bytes.length;
+    add(central, 46, (v) => {
+      v.setUint32(0, CENTRAL, true);
+      v.setUint16(4, 20, true);
+      common(v, 6);
+      v.setUint32(42, start, true);
+    });
+    central.push(name);
+  }
+  const directory = central.reduce((s, b) => s + b.length, 0);
+  add(central, 22, (v) => {
+    v.setUint32(0, EOCD, true);
+    v.setUint16(8, files.length, true);
+    v.setUint16(10, files.length, true);
+    v.setUint32(12, directory, true);
+    v.setUint32(16, offset, true);
+  });
+  const all = [...parts, ...central];
+  const out = new Uint8Array(all.reduce((s, b) => s + b.length, 0));
+  let o = 0;
+  for (const b of all) {
+    out.set(b, o);
+    o += b.length;
+  }
+  return out;
+}
+
+function crc32(bytes: Uint8Array): number {
+  let c = 0xffffffff;
+  for (const b of bytes) {
+    c ^= b;
+    for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1;
+  }
+  return (c ^ 0xffffffff) >>> 0;
 }
 
 export function normalisePath(p: string): string {

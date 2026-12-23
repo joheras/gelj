@@ -86,3 +86,46 @@ test('restores a backup after deleting the experiment', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'My gel' })).toBeVisible();
   await expect(button(page, 'Edit analysis')).toBeEnabled();
 });
+
+test('defines a marker by pasting its weights', async ({ page }) => {
+  await sampleGelUpTo(page, '3.3');
+  await page.getByRole('radio', { name: /new marker/i }).check();
+  await page.getByLabel('Marker name').fill('Pasted ladder');
+  await page.getByText('Paste a list of weights').click();
+  const list = page.getByLabel('List of weights');
+  await list.fill('3000 2000 1500');
+  await button(page, 'Fill in the weights').click();
+  await expect(page.getByText(/3 weights and the marker lanes have 14 bands/)).toBeVisible();
+  await list.fill('3000\n2000\n1500\n1200\n1000\n900\n800\n700\n600\n500\n400\n300\n200\n100');
+  await button(page, 'Fill in the weights').click();
+  await button(page, /^Next/).click();
+  await expect(step(page, '4.1')).toBeVisible();
+  await advance(page, '5.1');
+  await button(page, 'Finish').click();
+  await expect(page.getByRole('heading', { name: 'Sample gel' })).toBeVisible();
+});
+
+test('leaves doubtful bands out of comparisons', async ({ page }) => {
+  await sampleGelUpTo(page, '4.3');
+  await page.getByRole('combobox', { name: 'Lane', exact: true }).selectOption({ label: 'Lane 2 (6 bands)' });
+  const doubtful = (n: number) => page.getByLabel(`Band ${n} is doubtful`);
+  await doubtful(2).check();
+  await page.getByLabel('Position of band 2 of Lane 2').focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(doubtful(2)).toBeChecked();
+  await doubtful(5).check();
+  await page.keyboard.press('Control+z');
+  await expect(doubtful(5)).not.toBeChecked();
+  await advance(page, '5.1');
+  await button(page, 'Finish').click();
+  await expect(page.getByRole('heading', { name: 'Sample gel' })).toBeVisible();
+  await page.reload(); // The mark is stored.
+  await expect(page.getByRole('cell', { name: /\d\?,/ })).toHaveCount(1);
+  await page.getByRole('navigation').getByRole('button', { name: 'Compare' }).click();
+  await page.getByLabel('Search experiments').fill('Sample');
+  await page.keyboard.press('Escape');
+  await button(page, /^Select 6 matching lanes/).click();
+  await button(page, 'Compare').and(page.locator('.primary')).click();
+  await page.getByRole('button', { name: 'Band matching' }).click();
+  await expect(page.locator('td[title$="doubtful"]')).toHaveCount(1);
+});

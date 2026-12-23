@@ -209,6 +209,19 @@ el error por banda y avisar cuando supere el 5 % o se mezclen marcadores (**S**)
 La demanda se deduce de artículos publicados: no se encontraron peticiones directas de usuarios. Una encuesta breve a
 autores que citan GelJ ayudaría a confirmar el orden.
 
+> **Estado (23-12-2026).** Hechos los puntos 1 y 2, en la pestaña *Typing* de la comparación y en su informe: tipos e índice de
+> Simpson con intervalo del 95 % a varios puntos de corte, cada aislado contado una sola vez, similitud entre sus réplicas y
+> el corte más alto que las mantiene juntas. Falta usarlo con réplicas reales repetidas en varios geles. Hecho también el
+> punto 4: franjas de color con metadatos, con leyenda, y exportación a iTOL en un ZIP. Falta abrir uno en iTOL. Del punto 3
+> está el preajuste, tomado del [documento de PulseNet](https://www.pulsenetinternational.org/assets/PulseNet/uploads/bionumerics/bion_comparisons.pdf).
+> **El marcador H9812 no se ha incluido:** sus tamaños están en [Hunter et al., 2005](https://doi.org/10.1128/JCM.43.3.1045-1050.2005),
+> cuyo texto no se pudo consultar; otras fuentes oficiales solo dan el rango (20,5 a 1135 kb). Se pueden pegar en el paso 3.3.
+> En los 12 carriles de Estepa et al. (2014), el preajuste cortado al 80 % da 6 grupos en vez de los 8 publicados: la
+> optimización sube hasta el 83,7 % la similitud entre cepas distintas. Sin ella, o con 1 % y 1 %, salen los 8. No se
+> ha hecho el ajuste por defecto por eso. Hecho el punto 5: las bandas dudosas se marcan en el paso 4.3 y cuentan como datos
+> que faltan, también para la banda del otro carril que solo coincide con ellas. No se pudo comprobar en el manual de
+> BioNumerics si su opción de ignorarlas sigue la misma regla.
+
 1. **Resumen de tipado e índice de Simpson (S).** 36 de 99 artículos de 2024-2026 que mencionan GelJ también mencionan un
    índice discriminatorio (búsqueda por palabras clave).
 2. **Control de réplicas (S-M).** Similitud entre réplicas del mismo aislado, para justificar el punto de corte.

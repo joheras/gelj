@@ -17,12 +17,14 @@ interface Props {
   onStep: (index: number, delta: number) => void;
   onAdd: (y: number) => void;
   onDelete: (index: number) => void;
+  /** Marks a band as doubtful or firm; absent where bands cannot be doubtful. */
+  onDoubt?: (index: number) => void;
   onUndo: () => void;
   onRedo: () => void;
 }
 
 /** The bands of a lane as a table, to edit them with the keyboard. */
-export function BandEditor({ lanes, lane, selected, weights, onLane, onSelect, onSet, onStep, onAdd, onDelete, onUndo, onRedo }: Props) {
+export function BandEditor({ lanes, lane, selected, weights, onLane, onSelect, onSet, onStep, onAdd, onDelete, onDoubt, onUndo, onRedo }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState('');
   const cells = useRef<(HTMLInputElement | null)[]>([]);
@@ -81,6 +83,7 @@ export function BandEditor({ lanes, lane, selected, weights, onLane, onSelect, o
                   <th>Band</th>
                   <th title="Pixels from the top of the lane">Position (px)</th>
                   {weights && <th>Weight</th>}
+                  {onDoubt && <th title="Comparisons ignore doubtful bands">Doubtful</th>}
                   <th />
                 </tr>
               </thead>
@@ -111,6 +114,11 @@ export function BandEditor({ lanes, lane, selected, weights, onLane, onSelect, o
                       />
                     </td>
                     {weights && <td>{Number.isFinite(weights[i]) ? Number(weights[i].toPrecision(4)) : '—'}</td>}
+                    {onDoubt && (
+                      <td>
+                        <input type="checkbox" aria-label={`Band ${i + 1} is doubtful`} checked={!!lane.uncertain?.includes(b)} onChange={() => onDoubt(i)} />
+                      </td>
+                    )}
                     <td>
                       <button
                         className="link"
