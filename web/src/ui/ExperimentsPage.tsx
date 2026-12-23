@@ -1,24 +1,25 @@
 import { useRef, useState } from 'react';
 import { BUILTIN_MARKERS } from '../core/markers';
 import { SAMPLE_PROFILES, syntheticGel } from '../core/synthetic';
-import type { Experiment, Lab, Marker } from '../core/types';
+import type { ExperimentInfo, Lab, Marker } from '../core/types';
 import { deleteEditsOf, type Edit } from '../storage/edits';
 import { deleteExperiment, exportBackup, exportBackupFiles, getDefaultLabId } from '../storage/db';
 import { BandTableImport } from './BandTableImport';
 import { driveEnabled } from '../drive/config';
 import { DesktopImport } from './DesktopImport';
 import { ShareDialog } from './DrivePanel';
+import { Thumbnail } from './Thumbnail';
 import { UnfinishedEdits } from './UnfinishedEdits';
 import { useImport } from './useImport';
 import { downloadBlob, downloadText, fileToGray, safeFilename } from './imageio';
 import { newWork, type WorkState } from './experimentio';
 
 interface Props {
-  experiments: Experiment[];
+  experiments: ExperimentInfo[];
   markers: Marker[];
   labs: Lab[];
   onNew: (work: WorkState) => void;
-  onOpen: (e: Experiment) => void;
+  onOpen: (e: ExperimentInfo) => void;
   onResume: (e: Edit) => void;
   notify: (msg: string) => void;
 }
@@ -82,7 +83,7 @@ export function ExperimentsPage({ experiments, markers, labs, onNew, onOpen, onR
     }
   };
 
-  const exportOne = async (e: Experiment) => {
+  const exportOne = async (e: ExperimentInfo) => {
     try {
       const data = await exportBackup([e.id]);
       downloadText(`${safeFilename(e.name)}.gelj.json`, JSON.stringify(data));
@@ -206,7 +207,7 @@ export function ExperimentsPage({ experiments, markers, labs, onNew, onOpen, onR
           {experiments.map((e) => (
             <div className="card exp-card" key={e.id}>
               <div className="thumb" onClick={() => onOpen(e)} title="Open">
-                <img src={e.image} alt="" />
+                <Thumbnail experiment={e} />
               </div>
               <div className="body">
                 <div className="row">

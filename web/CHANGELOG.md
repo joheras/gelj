@@ -26,7 +26,13 @@ Changes that can alter results are marked **[results]**.
 - The comparison page fits medium screens, and the dendrogram can be fitted to the width.
 - Every page and experiment has its own address, and the browser's Back and Forward buttons follow them. Leaving the
   assistant with Back keeps the unfinished work.
+- Images are stored apart from the data of the experiments, and read only when they are shown: opening the app, saving and
+  syncing no longer read every image. Stored experiments are converted automatically. **An older version of GelJ Web cannot
+  open the database afterwards** (JSON backups and Drive files keep their format).
+- Bands and lanes can be edited in a table with the keyboard, and the band table shows the weight of each band while it is
+  moved.
 - Better contrast, names for every control, and dialogs that keep the keyboard focus.
+- The app also opens offline on servers that send `Vary: Origin` (GitHub Pages was not affected).
 - *Help* has the article to cite and a way to report problems with technical details.
 
 ### Security

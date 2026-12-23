@@ -31,3 +31,12 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      # Whole journeys in the Chrome of the runner, with a stand-in for Google.
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-results
+          path: web/e2e-results
+          if-no-files-found: ignore
+          retention-days: 7

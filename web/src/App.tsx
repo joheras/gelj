@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LibraryEntry } from './core/identify';
-import type { Experiment, Lab, Marker } from './core/types';
-import { getDefaultLabId, listExperiments, listLabs, listLibrary, listMarkers, onChange } from './storage/db';
+import type { ExperimentInfo, Lab, Marker } from './core/types';
+import { getDefaultLabId, getExperiment, listExperiments, listLabs, listLibrary, listMarkers, onChange } from './storage/db';
 import { isEditOpen, listEdits, type Edit } from './storage/edits';
 import { AppStatus } from './ui/AppStatus';
 import { ThemeToggle } from './ui/ThemeToggle';
@@ -53,7 +53,7 @@ export default function App() {
   const routeRef = useRef(route);
   /** The database has been read. */
   const [loaded, setLoaded] = useState(false);
-  const [experiments, setExperiments] = useState<Experiment[]>([]);
+  const [experiments, setExperiments] = useState<ExperimentInfo[]>([]);
   const [markers, setMarkers] = useState<Marker[]>([]);
   const [labs, setLabs] = useState<Lab[]>([]);
   const [library, setLibrary] = useState<LibraryEntry[]>([]);
@@ -208,7 +208,7 @@ export default function App() {
     if (mayLeave()) go({ page: 'library', queries });
   };
 
-  const openExperiment = async (e: Experiment, step?: number) => {
+  const openExperiment = async (e: ExperimentInfo, step?: number) => {
     if (e.status === 'complete' && step === undefined) {
       go({ page: 'experiment', id: e.id });
       return;
@@ -220,7 +220,11 @@ export default function App() {
         return resumeEdit(edit);
       break;
     }
-    await openWizard(() => workFromExperiment(e), step ?? e.step);
+    await openWizard(async () => {
+      const whole = await getExperiment(e.id);
+      if (!whole) throw new Error('it was deleted');
+      return workFromExperiment(whole);
+    }, step ?? e.step);
   };
 
   const resumeEdit = (edit: Edit) => openWizard(() => workFromEdit(edit), edit.experiment.step);

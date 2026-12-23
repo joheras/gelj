@@ -136,6 +136,12 @@ export interface Experiment {
   fitMethod?: FitMethod;
 }
 
+/** A normalised lane without its image. */
+export type NormalisedInfo = Omit<NormalisedLane, 'image'>;
+
+/** An experiment without its images: what lists, searches and comparisons use. The images are read when they are shown. */
+export type ExperimentInfo = Omit<Experiment, 'originalImage' | 'image' | 'normalised'> & { normalised: NormalisedInfo[] };
+
 /** Provenance of an experiment imported from a band table (GelCompar II / BioNumerics, spreadsheets…). */
 export interface BandTableSource {
   file: string;

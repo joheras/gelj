@@ -135,6 +135,30 @@ export function validateReferences(lanes: Lane[]): Lane[] {
   return refs;
 }
 
+/** How the rows of a lane, resized to the height of the marker's lane, are moved so that its marker bands land in place. */
+function laneWarp(lane: Lane, refs: Lane[], markerPos: number[], height: number): { sf: number; shift: (row: number) => number } {
+  const sf = height / lane.rect.h;
+  const heights = markerBandsAt(lane, refs).map((y) => (y - lane.rect.y) * sf);
+  return {
+    sf,
+    shift: naturalSpline(
+      heights,
+      heights.map((h, i) => markerPos[i] - h),
+    ),
+  };
+}
+
+const markerHeight = (marker: Marker) => Math.max(1, Math.round(marker.refHeight));
+
+/** Molecular weights that the bands of a lane that is not a reference get in the finished analysis. */
+export function bandWeights(lane: Lane, lanes: Lane[], marker: Marker, referenceMw: number[]): number[] {
+  const refs = validateReferences(lanes);
+  if (referenceMw.length !== refs[0].bands.length) throw new NormalisationError('Each reference band needs a molecular weight.');
+  const { sf, shift } = laneWarp(lane, refs, markerPositionsFor(marker, referenceMw), markerHeight(marker));
+  const model = migrationModel(marker);
+  return lane.bands.map((b) => molecularWeight(model, marker, b * sf + shift(b * sf)));
+}
+
 export function normaliseLanes(
   img: GrayImage,
   darkBackground: boolean,
@@ -149,18 +173,13 @@ export function normaliseLanes(
   const markerPos = markerPositionsFor(marker, referenceMw);
   const model = migrationModel(marker);
   const W = Math.max(1, Math.round(marker.refWidth));
-  const H = Math.max(1, Math.round(marker.refHeight));
+  const H = markerHeight(marker);
   const signal = signalFn(darkBackground);
   const bg = darkBackground ? 0 : 255;
 
   return lanes.map((lane) => {
-    const sf = H / lane.rect.h;
     const laneImg = resize(crop(img, lane.rect), W, H);
-    const heights = markerBandsAt(lane, refs).map((y) => (y - lane.rect.y) * sf);
-    const shift = naturalSpline(
-      heights,
-      heights.map((h, i) => markerPos[i] - h),
-    );
+    const { sf, shift } = laneWarp(lane, refs, markerPos, H);
     const target = (row: number) => Math.trunc(row + shift(row));
 
     const warped = createImage(W, H, bg);

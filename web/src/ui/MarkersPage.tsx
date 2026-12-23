@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react';
 import { fitCurve, FIT_MODELS, LOG_INTERPOLATION } from '../core/curvefit';
 import { isInterpolation } from '../core/normalise';
-import type { Experiment, Marker } from '../core/types';
+import type { ExperimentInfo, Marker } from '../core/types';
 import { deleteMarker, saveMarker } from '../storage/db';
 import { CalibrationCheck } from './Calibration';
 import { CurveChart } from './Charts';
 
 interface Props {
   markers: Marker[];
-  experiments: Experiment[];
+  experiments: ExperimentInfo[];
 }
 
 export function MarkersPage({ markers, experiments }: Props) {

@@ -1,7 +1,7 @@
 // Google Drive user interface: the sync button of the top bar and its panel, the share dialog and the dialog
 // that opens experiments shared by others. Everything renders nothing when Drive is not configured.
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import type { Experiment } from '../core/types';
+import type { ExperimentInfo } from '../core/types';
 import { currentToken } from '../drive/auth';
 import { pickerEnabled } from '../drive/config';
 import { describeShare, type SharedFile } from '../drive/inbox';
@@ -285,7 +285,7 @@ function DriveDialog({ onClose, onOpenShared }: { onClose: () => void; onOpenSha
 const EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
 
 /** Shares one or more experiments through Drive. */
-export function ShareDialog({ experiments, initial, onClose, notify }: { experiments: Experiment[]; initial: string[]; onClose: () => void; notify: (m: string) => void }) {
+export function ShareDialog({ experiments, initial, onClose, notify }: { experiments: ExperimentInfo[]; initial: string[]; onClose: () => void; notify: (m: string) => void }) {
   const [ids, setIds] = useState<Set<string>>(new Set(initial));
   const [emails, setEmails] = useState('');
   const [anyone, setAnyone] = useState(false);

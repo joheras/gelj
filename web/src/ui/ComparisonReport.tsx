@@ -5,17 +5,18 @@ import { extraFieldsOf, extraValue } from '../core/lanefields';
 import { chunk } from '../core/report';
 import { isBandBased } from '../core/similarity';
 import { TOLERANCE_MODES, toleranceText } from '../core/tolerance';
-import { labLabel, type Experiment, type Lab, type Lane, type Linkage, type Marker, type NormalisedLane, type OutputMode, type SimilarityMethod, type ToleranceMode } from '../core/types';
+import { labLabel, type ExperimentInfo, type Lab, type Lane, type Linkage, type Marker, type NormalisedInfo, type OutputMode, type SimilarityMethod, type ToleranceMode } from '../core/types';
 import type { DendroColours } from '../core/palette';
 import { BUILD } from './buildInfo';
 import { Dendrogram, type DendroCut, type DendroLeaf } from './Dendrogram';
 import { ChecksumTable, KeyValues, ReportSection, ReportShell } from './Report';
+import { useStrips } from './strips';
 import { useChecksums, type ReportImage } from './useChecksums';
 
 /** What the comparison page computed (structurally its `Result`). */
 export interface ComparisonResultData {
   title: string;
-  entries: { key: string; exp: Experiment; lab?: Lab; lane: Lane; norm: NormalisedLane }[];
+  entries: { key: string; exp: ExperimentInfo; lab?: Lab; lane: Lane; norm: NormalisedInfo }[];
   dist: number[][];
   tree: ClusterNode;
   coefficient: boolean;
@@ -71,11 +72,17 @@ export function ComparisonReport({ result: r, tolerancePercent, output, cut, sup
   // User-defined fields with a value in at least one compared lane.
   const extraFields = extraFieldsOf(experiments.map((e) => e.exp)).filter((f) => r.entries.some((e) => extraValue(e.lane, f) !== ''));
 
+  const strips = useStrips(r.entries.map((e) => e.exp));
   const images: ReportImage[] = useMemo(
-    () => r.entries.map((e) => ({ label: `${e.exp.name} · ${e.lane.name}`, url: e.norm.image, width: e.norm.width, height: e.norm.height })),
-    [r.entries],
+    () =>
+      r.entries.flatMap((e) => {
+        const url = strips?.get(e.key);
+        return url ? [{ label: `${e.exp.name} · ${e.lane.name}`, url, width: e.norm.width, height: e.norm.height }] : [];
+      }),
+    [r.entries, strips],
   );
-  const sums = useChecksums(images);
+  const checksums = useChecksums(images);
+  const sums = strips && checksums;
 
   const clusters = useMemo(() => {
     if (!cut) return [];

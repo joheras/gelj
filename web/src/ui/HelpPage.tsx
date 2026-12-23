@@ -348,6 +348,12 @@ export function HelpPage() {
               </tr>
               <tr>
                 <td>
+                  <span className="kbd">↑</span>/<span className="kbd">↓</span>
+                </td>
+                <td>In the band table: move the band 1 px on the gel (10 px with Shift). In the lane table: change the value</td>
+              </tr>
+              <tr>
+                <td>
                   <span className="kbd">Shift</span>/<span className="kbd">Ctrl</span>+click, <span className="kbd">Shift</span>+drag
                 </td>
                 <td>Select several bands of a lane (on the lane or its profile)</td>

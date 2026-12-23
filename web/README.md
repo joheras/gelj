@@ -120,9 +120,15 @@ Requires Node.js ≥ 20.
 ```bash
 npm install
 npm run dev      # development server
-npm test         # unit tests of the algorithms (src/core)
+npm test         # unit tests (algorithms, storage and sync)
+npm run test:e2e # whole journeys in Google Chrome, on a build made for the tests
 npm run build    # static build in dist/
 ```
+
+The end-to-end tests (`e2e/`, Playwright) use the Chrome installed in the computer and never contact Google:
+`e2e/drive.ts` stands in for its sign-in and Drive, so they do not replace a trial with a real account. A test also
+fails if the page reports an error. When one fails, `npx playwright show-trace e2e-results/<test>/trace.zip` shows
+every step.
 
 Google Drive features need `VITE_GOOGLE_CLIENT_ID` (and `VITE_GOOGLE_API_KEY` for the Picker) at build time,
 e.g. in `.env.local`; on GitHub they come from the repository variables `GOOGLE_CLIENT_ID` and `GOOGLE_API_KEY`
@@ -138,7 +144,8 @@ The analysis reports print the version from `package.json` and the commit of the
   spline, normalisation, similarity measures and clustering, background subtraction and filters,
   band matching, dendrogram cut-off and bootstrap, identification against the reference library,
   band-table parsing (`bandtable.ts`).
-- `src/storage/` — IndexedDB persistence and JSON import/export.
+- `src/storage/` — IndexedDB persistence and JSON import/export. An experiment is split into its data, its gel images and
+  its lane images (`db.ts`); lists use `ExperimentInfo`, without images, and `getExperiment` reads it whole.
 - `src/drive/` — optional Google Drive sync and sharing (sync algorithm, Drive REST client, Google sign-in).
 - `src/ui/` — React interface.
 - `src/pwa.ts`, `pwa/` — offline/installable app: `pwa/sw.js` is the service-worker template and

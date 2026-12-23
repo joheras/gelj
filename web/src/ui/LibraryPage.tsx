@@ -4,20 +4,21 @@ import { formatScore, hitsCsv, identify, summaryCsv, verdict, type Hit, type Ide
 import { extraFieldsOf, extraKey, extraName, extraValue, laneSearchText, metadataColumns } from '../core/lanefields';
 import { isBandBased, isCoefficient, SIMILARITY_METHODS } from '../core/similarity';
 import { comparable, suggestTolerance, toleranceProblem, toleranceText, type Tolerance } from '../core/tolerance';
-import type { Experiment, Lab, Lane, Marker, NormalisedLane, SimilarityMethod } from '../core/types';
+import type { ExperimentInfo, Lab, Lane, Marker, NormalisedInfo, SimilarityMethod } from '../core/types';
 import { deleteLibraryEntries, saveLibraryEntries } from '../storage/db';
 import { ExperimentPicker, type PickerExperiment } from './ExperimentPicker';
 import { downloadText, safeFilename } from './imageio';
 import { calibrationWarning } from './calibrations';
+import { useStrips } from './strips';
 import { ToleranceField } from './ToleranceField';
 
 /** A sample lane of a complete experiment (marker lanes are never identified nor kept in the library). */
 interface LaneEntry {
   key: string;
-  exp: Experiment;
+  exp: ExperimentInfo;
   lab?: Lab;
   lane: Lane;
-  norm: NormalisedLane;
+  norm: NormalisedInfo;
   name: string;
 }
 
@@ -77,7 +78,7 @@ function suggested(queries: LaneEntry[], refs: Ref[], markers: Marker[]): Tolera
 }
 
 interface Props {
-  experiments: Experiment[];
+  experiments: ExperimentInfo[];
   labs: Lab[];
   markers: Marker[];
   library: LibraryEntry[];
@@ -598,13 +599,14 @@ function Results({
 /** The query lane next to its closest references; with band-based measures, matched bands are green and unmatched ones red. */
 function SideBySide({ query, hits, bandBased }: { query: LaneEntry; hits: Hit<Ref>[]; bandBased: boolean }) {
   const H = 320;
+  const strips = useStrips([query.exp, ...hits.map((h) => h.item.lane.exp)]);
   const matchedInQuery = new Set(hits[0]?.bands.pairs.map(([i]) => i));
-  const column = (key: string, n: NormalisedLane, label: string, sub: string, matched: (i: number) => boolean | null) => {
+  const column = (key: string, { key: ref, norm: n }: LaneEntry, label: string, sub: string, matched: (i: number) => boolean | null) => {
     const w = Math.max(24, (n.width / n.height) * H);
     return (
       <div key={key} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
         <div style={{ position: 'relative', width: w, height: H }}>
-          <img src={n.image} alt={label} style={{ width: w, height: H, display: 'block' }} />
+          {strips?.has(ref) && <img src={strips.get(ref)} alt={label} style={{ width: w, height: H, display: 'block' }} />}
           {n.positions.map((p, i) => {
             const m = matched(i);
             return (
@@ -628,11 +630,11 @@ function SideBySide({ query, hits, bandBased }: { query: LaneEntry; hits: Hit<Re
       </span>
       <div className="montage">
         <div style={{ display: 'flex', gap: 10 }}>
-          {column('query', query.norm, query.lane.name, 'lane', (i) => (bandBased && hits.length ? matchedInQuery.has(i) : null))}
+          {column('query', query, query.lane.name, 'lane', (i) => (bandBased && hits.length ? matchedInQuery.has(i) : null))}
           <div style={{ width: 1, background: '#555' }} />
           {hits.map((h) => {
             const used = new Set(h.bands.pairs.map(([, j]) => j));
-            return column(h.item.entry.id, h.item.lane.norm, h.type, formatScore(h), (j) => (bandBased ? used.has(j) : null));
+            return column(h.item.entry.id, h.item.lane, h.type, formatScore(h), (j) => (bandBased ? used.has(j) : null));
           })}
         </div>
       </div>

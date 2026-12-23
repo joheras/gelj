@@ -18,7 +18,7 @@ import {
   toleranceText,
   type Tolerance,
 } from '../core/tolerance';
-import type { Comparison, Experiment, Lab, Lane, Linkage, Marker, NormalisedLane, OutputMode, SimilarityMethod, ToleranceMode } from '../core/types';
+import type { Comparison, ExperimentInfo, Lab, Lane, Linkage, Marker, NormalisedInfo, OutputMode, SimilarityMethod, ToleranceMode } from '../core/types';
 import { uid } from '../core/uid';
 import { onChange, deleteComparison, listComparisons, saveComparison } from '../storage/db';
 import { cutTree, similarityToHeight } from '../core/treecut';
@@ -32,6 +32,7 @@ import { svgToPngBlob, svgToString } from './svgexport';
 import { ComparisonReport } from './ComparisonReport';
 import { dataURLToGray, downloadBlob, downloadText, grayToPng, safeFilename } from './imageio';
 import { OptimisePanel } from './OptimisePanel';
+import { loadStrips } from './strips';
 import { ToleranceField } from './ToleranceField';
 
 type Field = Comparison['fields'][number];
@@ -57,10 +58,10 @@ const OUTPUTS: [OutputMode, string][] = [
 
 interface Entry {
   key: string;
-  exp: Experiment;
+  exp: ExperimentInfo;
   lab?: Lab;
   lane: Lane;
-  norm: NormalisedLane;
+  norm: NormalisedInfo;
 }
 
 interface Result {
@@ -110,11 +111,11 @@ function fieldValue(e: Entry, f: Field): string {
 const rotatedCache = new Map<string, string>();
 const ROTATED_CACHE_SIZE = 2000;
 
-async function rotatedLaneImage(n: NormalisedLane): Promise<string> {
-  const hit = rotatedCache.get(n.image);
+async function rotatedLaneImage(image: string): Promise<string> {
+  const hit = rotatedCache.get(image);
   if (hit) return hit;
-  const url = await grayToPng(rotate90(await dataURLToGray(n.image), true));
-  rotatedCache.set(n.image, url);
+  const url = await grayToPng(rotate90(await dataURLToGray(image), true));
+  rotatedCache.set(image, url);
   // Bounded, oldest first: entries of deleted or re-analysed experiments are never requested again.
   if (rotatedCache.size > ROTATED_CACHE_SIZE) rotatedCache.delete(rotatedCache.keys().next().value!);
   return url;
@@ -126,7 +127,7 @@ export function ComparePage({
   markers = [],
   onIdentify,
 }: {
-  experiments: Experiment[];
+  experiments: ExperimentInfo[];
   labs: Lab[];
   markers?: Marker[];
   /** Identify the given lanes against the reference library. */
@@ -279,7 +280,8 @@ export function ComparePage({
       const dist = classes && byClass ? byClass : distanceMatrix(sim, lanes, tolAbs, optAbs);
       const tree = cluster(dist, link);
       const withImages = out === 'dendrogram+images+bands' || out === 'dendrogram+images';
-      const images = withImages ? await Promise.all(chosen.map((e) => rotatedLaneImage(e.norm))) : [];
+      const strips = withImages ? await loadStrips(chosen.map((e) => e.exp.id)) : null;
+      const images = await Promise.all(chosen.map((e) => (strips?.has(e.key) ? rotatedLaneImage(strips.get(e.key)!) : undefined)));
       const leaves: DendroLeaf[] = chosen.map((e, i) => ({
         labels: flds.map((f) => fieldValue(e, f)),
         image: images[i],

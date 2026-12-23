@@ -1,7 +1,9 @@
 // Analysis assistant, following GelJ's four-step workflow:
 // 1 pre-processing, 2 lane detection, 3 normalisation (markers), 4 band detection.
+import { BandEditor } from './BandEditor';
+import { LaneEditor } from './LaneEditor';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { bandsInRange, copyBands, profilePeaks, removeIndices, toggleIndex, unionIndices } from '../core/bandedit';
+import { bandsInRange, copyBands, profilePeaks, removeIndices, setBand, stepBand, toggleIndex, unionIndices } from '../core/bandedit';
 import { fitCurve, FIT_MODELS, LOG_INTERPOLATION } from '../core/curvefit';
 import { detectBands, detectLanes, laneProfile, makeLanes, suggestThreshold } from '../core/detect';
 import {
@@ -15,7 +17,7 @@ import {
 } from '../core/image';
 import { gamma } from '../core/filters';
 import type { FilterMessage, FilterRequest } from './filters.worker';
-import { calibrated, isInterpolation, MARKER_MISMATCH, NormalisationError, normaliseLanes, spacingDeviation, validateReferences } from '../core/normalise';
+import { bandWeights, calibrated, isInterpolation, MARKER_MISMATCH, NormalisationError, normaliseLanes, spacingDeviation, validateReferences } from '../core/normalise';
 import type { Experiment, GrayImage, Lab, Lane, Marker, PreprocessStep, Rect } from '../core/types';
 import { EMPTY_META } from '../core/types';
 import { uid } from '../core/uid';
@@ -683,6 +685,15 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
     setWork((w) => ({ ...w, lanes: next }));
   };
 
+  /** Last change made with the arrows of a table and what it was made to, to undo a series of them at once. */
+  const stepRun = useRef<{ lanes: Lane[]; run: string } | null>(null);
+  const changeLane = (id: string, patch: Partial<Lane>, run?: string) => {
+    if (!run || stepRun.current?.lanes !== lanes || stepRun.current.run !== run) pushHistory(lanes);
+    const next = lanes.map((l) => (l.id === id ? { ...l, ...patch } : l));
+    stepRun.current = run ? { lanes: next, run } : null;
+    setWork((w) => ({ ...w, lanes: next }));
+  };
+
   // ---- Keyboard shortcuts ---------------------------------------------------------------------
   const pickingStep = step === 'markerBands' || step === 'bandPicking';
   useEffect(() => {
@@ -1063,6 +1074,46 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
     );
   };
 
+  const tableLane = selectedLane && bandEditable(selectedLane) ? selectedLane : null;
+  const workMarker = markers.find((m) => m.id === work.markerId);
+  const tableWeights = useMemo(() => {
+    if (step !== 'bandPicking' || !tableLane || !workMarker) return null;
+    try {
+      return bandWeights(tableLane, lanes, calibrated(workMarker, work.fitMethod), work.referenceMw);
+    } catch {
+      return null; // The reference lanes were changed and step 3.3 has to be completed again.
+    }
+  }, [step, tableLane, lanes, workMarker, work.fitMethod, work.referenceMw]);
+  const bandTable = (
+    <BandEditor
+      lanes={step === 'markerBands' ? refs : samples}
+      lane={tableLane}
+      selected={selectedBands(sel)}
+      weights={tableWeights}
+      onLane={(id) => setSel({ laneId: id || null, band: null })}
+      onSelect={(i) => tableLane && setSel({ laneId: tableLane.id, band: i })}
+      onSet={(i, y) => {
+        if (!tableLane) return;
+        const r = setBand(tableLane.bands, i, y);
+        changeLane(tableLane.id, { bands: r.bands });
+        setSel({ laneId: tableLane.id, band: r.index });
+      }}
+      onStep={(i, d) => {
+        if (!tableLane) return;
+        const bands = stepBand(tableLane.bands, i, d, tableLane.rect.h);
+        if (bands !== tableLane.bands) changeLane(tableLane.id, { bands }, `${tableLane.id}#${i}`);
+      }}
+      onAdd={(y) => tableLane && addBand(tableLane, y)}
+      onDelete={(i) => {
+        if (!tableLane) return;
+        changeLane(tableLane.id, { bands: removeIndices(tableLane.bands, [i]) });
+        setSel({ laneId: tableLane.id, band: null });
+      }}
+      onUndo={undo}
+      onRedo={redo}
+    />
+  );
+
   const copyPanel = (
     <BandCopyPanel
       source={selectedLane && bandEditable(selectedLane) ? selectedLane : null}
@@ -1327,6 +1378,22 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
               </button>
             </div>
           )}
+          {lanes.length > 0 && (
+            <LaneEditor
+              lanes={sortLanes(lanes)}
+              image={image}
+              selected={sel.laneId}
+              onSelect={(id) => setSel({ laneId: id, band: null })}
+              onName={(id, name) => setWork((w) => ({ ...w, lanes: w.lanes.map((l) => (l.id === id ? { ...l, name } : l)) }))}
+              onRect={(id, rect, run) => changeLane(id, { rect }, run)}
+              onDelete={(id) => {
+                commitLanes(lanes.filter((l) => l.id !== id));
+                setSel({ laneId: null, band: null });
+              }}
+              onUndo={undo}
+              onRedo={redo}
+            />
+          )}
         </>
       );
       break;
@@ -1391,6 +1458,7 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
             {refs.map((r) => `${r.name}: ${r.bands.length}`).join(' · ')}
             {!same && ' — the counts differ'}
           </div>
+          {bandTable}
           {profilePanel}
           {copyPanel}
         </>
@@ -1579,6 +1647,7 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
             <span className="kbd">a</span> and click) to add one. Shift/Ctrl-click or Shift-drag selects several bands, which can be copied to other lanes.
           </p>
           {editTools('band')}
+          {bandTable}
           {bandColourPicker}
           {profilePanel}
           {copyPanel}

@@ -34,7 +34,8 @@ export type AnyRecord = RecordOf[Kind];
 
 /** The local database, as seen by the sync. Writes must not change the records (no new updatedAt). */
 export interface LocalStore {
-  list(kind: Kind): Promise<AnyRecord[]>;
+  /** The `hashRecord` of every record, by id. Experiments are large: they are read one at a time, when needed. */
+  hashes(kind: Kind): Promise<Map<string, string>>;
   get(kind: Kind, id: string): Promise<AnyRecord | undefined>;
   /** Writes all the records or, if it fails, none of them. */
   put(kind: Kind, records: AnyRecord[]): Promise<void>;
@@ -171,10 +172,10 @@ export async function pendingChanges(local: LocalStore, state: SyncState): Promi
   let n = 0;
   const seen = new Set<string>();
   for (const kind of KINDS) {
-    for (const r of await local.list(kind)) {
-      const k = key(kind, r.id);
+    for (const [id, hash] of await local.hashes(kind)) {
+      const k = key(kind, id);
       seen.add(k);
-      if (state.records[k]?.localHash !== (await hashRecord(r))) n++;
+      if (state.records[k]?.localHash !== hash) n++;
     }
   }
   for (const k of Object.keys(state.records)) if (!seen.has(k)) n++;
@@ -235,13 +236,26 @@ export async function syncOnce(local: LocalStore, drive: DriveClient, initial: S
     const prev = images.get(im.hash);
     if (!prev || im.modifiedTime > prev.modifiedTime) images.set(im.hash, im);
   }
+  /** Experiment of this computer that has each image. */
   let localImages: Map<string, string> | null = null;
+  /** Images of the last experiment read, or downloaded since then. */
+  let atHand = new Map<string, string>();
+  const readImages = async (id: string) => {
+    atHand = new Map();
+    const e = (await local.get('experiments', id)) as Experiment | undefined;
+    if (e) await mapImages(e, async (im) => (atHand.set(await imageHash(im), im), im));
+  };
   const knownImage = async (hash: string): Promise<string | undefined> => {
     if (!localImages) {
       localImages = new Map();
-      for (const e of (await local.list('experiments')) as Experiment[]) await mapImages(e, async (im) => (localImages!.set(await imageHash(im), im), im));
+      for (const id of (await local.hashes('experiments')).keys()) {
+        await readImages(id);
+        for (const h of atHand.keys()) localImages.set(h, id);
+      }
     }
-    return localImages.get(hash);
+    const id = localImages.get(hash);
+    if (!atHand.has(hash) && id !== undefined) await readImages(id);
+    return atHand.get(hash);
   };
 
   /** The record as written in Drive: experiment images are uploaded (if new) and replaced by references. */
@@ -270,7 +284,7 @@ export async function syncOnce(local: LocalStore, drive: DriveClient, initial: S
       const remoteImage = images.get(hash);
       if (!remoteImage) throw new Error(`an image of the experiment (${hash}) is missing in Google Drive`);
       const got = await drive.downloadImage(remoteImage.id);
-      localImages!.set(hash, got);
+      atHand.set(hash, got);
       return got;
     };
     const b = data as { experiments?: Record<string, unknown>[] };
@@ -320,25 +334,28 @@ export async function syncOnce(local: LocalStore, drive: DriveClient, initial: S
   };
 
   for (const kind of KINDS) {
-    const localRecords = new Map((await local.list(kind)).map((r) => [r.id, r]));
-    const ids = new Set<string>([...localRecords.keys()]);
+    const localHashes = await local.hashes(kind);
+    const ids = new Set<string>(localHashes.keys());
     for (const f of remote.values()) if (f.kind === kind) ids.add(f.rid);
     for (const k of Object.keys(state.records)) if (k.startsWith(`${kind}:`)) ids.add(k.slice(kind.length + 1));
 
     for (const id of ids) {
       const k = key(kind, id);
-      const r = localRecords.get(id);
       const base = state.records[k];
       try {
         // A file missing from the listing is asked for by its id before it is taken as deleted.
         const f = remote.get(k) ?? (base ? ((await drive.stat(base.fileId)) ?? undefined) : undefined);
-        const localHash = r ? await hashRecord(r) : null;
+        const localHash = localHashes.get(id) ?? null;
         const localChanged = !base || localHash !== base.localHash;
         const remoteChanged = !base || (f?.hash ?? null) !== base.remoteHash || (!!f && f.id !== base.fileId);
-        if (!r && !f) {
+        const upToDate = !localChanged && !remoteChanged;
+        const r = localHash === null || upToDate ? undefined : await local.get(kind, id);
+        // Saved again or deleted since its hash was read: leave it for the next sync.
+        if (localHash !== null && !upToDate && (!r || (await hashRecord(r)) !== localHash)) continue;
+        if (localHash === null && !f) {
           delete state.records[k];
-        } else if (!localChanged && !remoteChanged) {
-          // Up to date.
+        } else if (upToDate) {
+          // Nothing to do.
         } else if (r && !f) {
           if (base && !localChanged) {
             // Deleted in Drive (from another computer) and unchanged here.

@@ -46,6 +46,29 @@ export function clampBand(y: number, h: number): number {
   return Math.max(0, Math.min(Math.max(0, h - 1), Math.round(y)));
 }
 
+/** Why a band cannot be put at `y` in a lane of height `h` with these bands, or null. */
+export function bandProblem(bands: number[], y: number, h: number): string | null {
+  if (!Number.isFinite(y)) return 'Type a number.';
+  if (y < 0 || y > h - 1) return `The position must be between 0 and ${Math.max(0, Math.ceil(h) - 1)}.`;
+  return bands.includes(y) ? `There is already a band at ${y}.` : null;
+}
+
+/** Moves a band to `y`, keeping them sorted. Returns its new index too. */
+export function setBand(bands: number[], index: number, y: number): { bands: number[]; index: number } {
+  const next = bands.map((b, i) => (i === index ? y : b)).sort((a, b) => a - b);
+  return { bands: next, index: next.indexOf(y) };
+}
+
+/** Moves a band by `delta` px, stopping next to its neighbours and at the ends of the lane. */
+export function stepBand(bands: number[], index: number, delta: number, h: number): number[] {
+  const lo = index > 0 ? bands[index - 1] + 1 : 0;
+  const hi = index < bands.length - 1 ? bands[index + 1] - 1 : clampBand(h, h);
+  const y = Math.max(lo, Math.min(hi, clampBand(bands[index] + delta, h)));
+  // Between two neighbours without room, or already against one: it stays.
+  if (lo > hi || Math.sign(y - bands[index]) !== Math.sign(delta)) return bands;
+  return bands.map((b, i) => (i === index ? y : b));
+}
+
 /**
  * Maps band positions of a source lane onto a target lane: `relative` keeps the same fraction of the lane
  * height (lanes of different length or start), `absolute` keeps the same row of the image.

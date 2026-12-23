@@ -6,7 +6,7 @@ import { FetchDrive } from './client';
 import { driveEnabled } from './config';
 import { checkShares, describeShare, emptyInbox, markAllSeen, markShares, unseenShares, visibleShares, type InboxState, type SharedFile } from './inbox';
 import { createScheduler, renewalDue, type Scheduler } from './scheduler';
-import { emptyState, isNetworkOrAuthError, pendingChanges, syncOnce, DriveError, type LocalStore, type SyncState } from './sync';
+import { emptyState, isNetworkOrAuthError, hashRecord, pendingChanges, syncOnce, DriveError, type LocalStore, type SyncState } from './sync';
 
 export interface DriveStatus {
   /** Drive is configured in this build. */
@@ -116,7 +116,7 @@ function note(texts: string[]) {
 }
 
 const local: LocalStore = {
-  list: (kind) => syncStore.list(kind),
+  hashes: (kind) => syncStore.hashes(kind, hashRecord),
   get: (kind, id) => syncStore.get(kind, id),
   put: (kind, records) => syncStore.put(kind, records),
   remove: (kind, ids) => syncStore.remove(kind, ids),

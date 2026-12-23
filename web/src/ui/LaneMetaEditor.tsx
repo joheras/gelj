@@ -15,7 +15,7 @@ import {
   renameLaneField,
   setExtraValue,
 } from '../core/lanefields';
-import type { Experiment, Lane } from '../core/types';
+import type { ExperimentInfo, Lane } from '../core/types';
 import { listExperiments, onChange as onDbChange } from '../storage/db';
 
 interface Props {
@@ -28,7 +28,7 @@ interface Props {
 }
 
 export function LaneMetaEditor({ lanes, fields, onChange, experimentId }: Props) {
-  const [others, setOthers] = useState<Experiment[]>([]);
+  const [others, setOthers] = useState<ExperimentInfo[]>([]);
   const [newName, setNewName] = useState('');
   const [renaming, setRenaming] = useState<{ from: string; value: string } | null>(null);
   const [error, setError] = useState<string | null>(null);

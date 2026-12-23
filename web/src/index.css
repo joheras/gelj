@@ -410,6 +410,29 @@ table.grid td input[type='text'] {
   overflow: auto;
 }
 
+.edit-table th,
+.edit-table td {
+  padding: 3px 4px;
+}
+
+.edit-table tr.selected td {
+  background: var(--accent-soft);
+}
+
+input[type='text'].number-cell {
+  width: 62px;
+  padding: 4px 6px;
+}
+
+.edit-table td input[type='text'].number-cell {
+  width: 100%;
+  min-width: 44px;
+}
+
+.number-cell[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
 /* Experiments */
 .exp-grid {
   display: grid;

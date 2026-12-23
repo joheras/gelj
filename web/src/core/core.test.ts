@@ -4,7 +4,7 @@ import { fitCurve } from './curvefit';
 import { detectBands, detectLanes, laneProfile, makeLanes } from './detect';
 import { createImage, crop, enhanceContrast, flipHorizontal, rotate90 } from './image';
 import { BUILTIN_MARKERS } from './markers';
-import { normaliseLanes } from './normalise';
+import { bandWeights, normaliseLanes } from './normalise';
 import { findMaxima } from './peaks';
 import { distanceMatrix, laneDistance, mwTolerance } from './similarity';
 import { naturalSpline } from './spline';
@@ -80,6 +80,10 @@ describe('gel pipeline', () => {
       expect(lane.bands.length).toBe(gel.bands[i].length);
     });
     const result = normaliseLanes(gel.image, true, lanes, ladder, ladder.mw);
+    // The band table of the assistant shows the weights that the finished analysis will have.
+    result.forEach((r, i) => {
+      if (!lanes[i].isReference) expect(bandWeights(lanes[i], lanes, ladder, ladder.mw)).toEqual(r.mw);
+    });
     result.forEach((r, i) => {
       if (gel.isMarker[i]) return;
       r.positions.forEach((p, k) => {

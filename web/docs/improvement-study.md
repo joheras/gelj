@@ -176,12 +176,18 @@ el error por banda y avisar cuando supere el 5 % o se mezclen marcadores (**S**)
 > - **Accesibilidad:** contraste mínimo de 4,5:1 en el tema claro, nombres de controles y foco en los diálogos.
 > - **«Informar de un problema»** en Ayuda y en la pantalla de error, con detalles técnicos que se pueden revisar y copiar.
 > - **Versiones citables:** `CITATION.cff`, `CHANGELOG.md` y DOI en Ayuda e informes. Faltan la etiqueta de versión y Zenodo.
+> - **Imágenes separadas de los metadatos:** las listas y la comparación solo leen datos y miniaturas; las imágenes se leen al
+>   mostrarlas. La sincronización con Drive guarda la huella de cada experimento y ya no relee todas las imágenes tras cada
+>   cambio. Los experimentos anteriores se convierten solos, uno a uno. Hay tests del almacenamiento y de esa conversión.
+> - **Tabla editable de bandas y carriles** en los pasos 2.2, 3.2 y 4.3 del asistente, con flechas para afinar píxel a píxel y,
+>   en el 4.3, el peso de cada banda al momento.
+> - **Recorridos completos automáticos** (`npm run test:e2e`, y en cada pull request): análisis, recuperación de trabajo, edición
+>   con teclado, copia de seguridad, comparación, uso sin conexión y Drive entre dos ordenadores, con un Google simulado.
 > - **Direcciones por experimento y botón Atrás:** cada pantalla tiene su dirección y su entrada en el historial. Salir del
 >   asistente con Atrás guarda el trabajo, y Adelante lo recupera. Las direcciones solo sirven en el mismo navegador.
 > - **Errores junto a «Next»** y aviso del recorte sin aplicar: se hicieron en la fase 1.
 >
-> Falta: proyecto de ejemplo, separar imágenes y metadatos, tabla editable, recorrido de pruebas
-> completo y español.
+> Falta: proyecto de ejemplo y español.
 
 | Mejora | Motivo | Esf. |
 |---|---|---|

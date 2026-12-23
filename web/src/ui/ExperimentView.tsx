@@ -2,8 +2,8 @@ import { csvCell } from '../core/csv';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { LibraryEntry } from '../core/identify';
 import { extraValue, laneFieldsOf } from '../core/lanefields';
-import { labLabel, type Experiment, type Lab, type Lane, type Marker } from '../core/types';
-import { saveExperiment, storageErrorMessage } from '../storage/db';
+import { labLabel, type Experiment, type ExperimentInfo, type Lab, type Lane, type Marker } from '../core/types';
+import { getExperiment, saveExperiment, storageErrorMessage } from '../storage/db';
 import { ExperimentReport } from './ExperimentReport';
 import { downloadText, safeFilename } from './imageio';
 import { LabSelect } from './Labs';
@@ -29,20 +29,41 @@ interface Props {
  * The page of an experiment. A newer version (saved in another tab or downloaded from Drive) is shown at once,
  * unless there are unsaved changes: then they are kept, and saving them creates a copy.
  */
-export function ExperimentView(props: Props) {
+export function ExperimentView(props: Omit<Props, 'experiment'> & { experiment: ExperimentInfo }) {
   const { experiment, unsavedRef } = props;
-  const [shown, setShown] = useState(experiment);
+  const { id, updatedAt, labId } = experiment;
+  /** The version shown, with its images. */
+  const [shown, setShown] = useState<Experiment | null>(null);
+  const [outdated, setOutdated] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const shownRef = useRef<Experiment | null>(null);
   useEffect(() => {
+    let alive = true;
     // The same version read again is another object: it must not look like a change.
-    if (!unsavedRef.current) setShown((s) => (s.id === experiment.id && s.updatedAt === experiment.updatedAt && s.labId === experiment.labId ? s : experiment));
-  }, [experiment, unsavedRef]);
+    const current = () => shownRef.current?.updatedAt === updatedAt && shownRef.current.labId === labId;
+    const load = async () => {
+      if (current()) return setOutdated(false);
+      const e = unsavedRef.current ? undefined : await getExperiment(id);
+      if (!alive) return;
+      if (unsavedRef.current) return setOutdated(shownRef.current?.updatedAt !== updatedAt);
+      if (!e) return;
+      shownRef.current = e;
+      setShown(e);
+      setOutdated(false);
+    };
+    load().catch((e) => alive && setError((e as Error).message));
+    return () => {
+      alive = false;
+    };
+  }, [id, updatedAt, labId, unsavedRef]);
   useEffect(
     () => () => {
       unsavedRef.current = false;
     },
     [unsavedRef],
   );
-  return <ExperimentEditor key={shown.updatedAt} {...props} experiment={shown} outdated={shown.updatedAt !== experiment.updatedAt} />;
+  if (!shown) return <div className="page empty">{error ? `The experiment could not be read: ${error}` : 'Loading…'}</div>;
+  return <ExperimentEditor key={shown.updatedAt} {...props} experiment={shown} outdated={outdated} />;
 }
 
 function ExperimentEditor({ experiment, markers, labs, library, onBack, onEdit, notify, onIdentify, unsavedRef, onCopied, outdated }: Props & { outdated: boolean }) {

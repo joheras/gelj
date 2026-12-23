@@ -12,6 +12,10 @@ const PRECACHE = __PRECACHE__;
 const CACHE = `gelj-${VERSION}`;
 const INDEX = new URL('index.html', self.registration.scope).href;
 
+// The files are the same for every request, also where the server says `Vary: Origin` (scripts are requested with it, the
+// precache is not).
+const MATCH = { ignoreSearch: true, ignoreVary: true };
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE).then((cache) =>
@@ -45,8 +49,8 @@ self.addEventListener('fetch', (event) => {
         .open(CACHE)
         .then((cache) =>
           new URL(request.url).pathname.endsWith('.html') && request.url.split(/[?#]/)[0] !== INDEX
-            ? cache.match(request, { ignoreSearch: true })
-            : cache.match(INDEX),
+            ? cache.match(request, MATCH)
+            : cache.match(INDEX, MATCH),
         )
         .then((cached) => cached || fetch(request)),
     );
@@ -55,7 +59,7 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches
       .open(CACHE)
-      .then((cache) => cache.match(request, { ignoreSearch: true }))
+      .then((cache) => cache.match(request, MATCH))
       .then((cached) => cached || fetch(request)),
   );
 });
