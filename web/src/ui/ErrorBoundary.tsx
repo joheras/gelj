@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { exportBackupFiles } from '../storage/db';
+import { ReportProblem } from './ReportProblem';
 import { downloadBlob } from './imageio';
 
 /** Shown instead of a blank page when the interface fails; the data in the browser is not affected. */
@@ -40,10 +41,8 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
               Reload
             </button>
             <button onClick={this.export}>Export a backup</button>
-            <a href="https://github.com/joheras/gelj/issues" target="_blank" rel="noreferrer">
-              Report the problem
-            </a>
           </div>
+          <ReportProblem error={error} />
           {note && <div className="alert error small">{note}</div>}
         </div>
       </div>

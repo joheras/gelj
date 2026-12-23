@@ -1,5 +1,7 @@
 import { driveEnabled } from '../drive/config';
 import { OfflineCard } from './AppStatus';
+import { ARTICLE, buildLabel } from './buildInfo';
+import { ReportProblem } from './ReportProblem';
 
 export function HelpPage() {
   return (
@@ -31,6 +33,30 @@ export function HelpPage() {
             <i>Dark</i>; the choice is remembered in this browser. Dendrograms and the band-matching matrix keep a white background in both
             themes, like their exports.
           </p>
+        </div>
+        <div className="card">
+          <h3>Addresses and the Back button</h3>
+          <p style={{ margin: 0 }}>
+            Every page and experiment has its own address: you can bookmark it, reload it or open it in another tab, and move with the
+            Back and Forward buttons of the browser. If you leave the assistant with Back, your work is kept in <i>Unfinished changes</i>.
+            Addresses only work in this browser, because the data is stored in it. To give an experiment to someone, export or share it.
+          </p>
+        </div>
+        <div className="card">
+          <h3>Citing GelJ</h3>
+          <p style={{ margin: 0 }}>
+            {ARTICLE.text}{' '}
+            <a href={ARTICLE.doi} target="_blank" rel="noreferrer">
+              {ARTICLE.doi}
+            </a>
+          </p>
+          <p className="small muted" style={{ margin: '8px 0 0' }}>
+            Give also the version you used: {buildLabel()}. Reports include it.
+          </p>
+        </div>
+        <div className="card">
+          <h3>Report a problem</h3>
+          <ReportProblem />
         </div>
         <div className="card">
           <h3>Workflow</h3>
@@ -346,13 +372,6 @@ export function HelpPage() {
               </tr>
             </tbody>
           </table>
-        </div>
-        <div className="card">
-          <h3>Citation</h3>
-          <p style={{ margin: 0 }}>
-            Heras J, Domínguez C, Mata E, Pascual V, Lozano C, Torres C, Zarazaga M. GelJ – a tool for analyzing DNA fingerprint gel
-            images. <i>BMC Bioinformatics</i> 16:270 (2015).
-          </p>
         </div>
       </div>
     </div>

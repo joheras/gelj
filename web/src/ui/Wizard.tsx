@@ -13,7 +13,8 @@ import {
   invert,
   rotate90,
 } from '../core/image';
-import { gamma, median, subtractBackground } from '../core/filters';
+import { gamma } from '../core/filters';
+import type { FilterMessage, FilterRequest } from './filters.worker';
 import { calibrated, isInterpolation, MARKER_MISMATCH, NormalisationError, normaliseLanes, spacingDeviation, validateReferences } from '../core/normalise';
 import type { Experiment, GrayImage, Lab, Lane, Marker, PreprocessStep, Rect } from '../core/types';
 import { EMPTY_META } from '../core/types';
@@ -290,6 +291,7 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
    * `record: null` restarts the list (revert to the original image).
    */
   const applyImageOp = (op: (img: GrayImage) => GrayImage, geometric: boolean, record: PreprocessStep | null) => {
+    if (busy) return;
     if (geometric && lanes.length > 0) {
       if (!window.confirm('Changing the geometry of the image removes the detected lanes and bands. Continue?')) return;
     }
@@ -309,19 +311,41 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
     if (geometric) resetLaneHistory();
   };
 
-  /** Image operations that take a noticeable time: show the busy state before running them. */
-  const applySlowImageOp = (op: (img: GrayImage) => GrayImage, record: PreprocessStep) => {
+  /** Fraction done of the filter that is running; null = none. */
+  const [filtering, setFiltering] = useState<number | null>(null);
+  const filterWorker = useRef<Worker | null>(null);
+  useEffect(() => () => filterWorker.current?.terminate(), []);
+
+  const stopFilter = () => {
+    filterWorker.current?.terminate();
+    filterWorker.current = null;
+    setFiltering(null);
+    setBusy(false);
+  };
+
+  /** Runs a slow filter in a worker. Meanwhile the image and the step cannot be changed. */
+  const runFilter = (request: FilterRequest, record: PreprocessStep) => {
+    setError(null);
     setBusy(true);
-    setTimeout(() => {
-      try {
-        applyImageOp(op, false, record);
-      } finally {
-        setBusy(false);
-      }
-    }, 30);
+    setFiltering(0);
+    const w = new Worker(new URL('./filters.worker.ts', import.meta.url), { type: 'module' });
+    filterWorker.current = w;
+    w.onmessage = (e: MessageEvent<FilterMessage>) => {
+      const m = e.data;
+      if (m.type === 'progress') return setFiltering(m.done);
+      stopFilter();
+      if (m.type === 'done') applyImageOp(() => m.image, false, record);
+      else setError(`The filter failed: ${m.message}`);
+    };
+    w.onerror = (e) => {
+      stopFilter();
+      setError(`The filter failed: ${e.message || 'it could not be started.'}`);
+    };
+    w.postMessage(request);
   };
 
   const undoImage = () => {
+    if (busy) return;
     const last = imageUndo[imageUndo.length - 1];
     if (!last) return;
     const prev = last.image;
@@ -424,7 +448,7 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
   };
 
   const goTo = async (index: number) => {
-    if (index === stepIndex) return;
+    if (index === stepIndex || busy) return;
     setError(null);
     if (index > stepIndex) {
       // Steps after the current one were validated when they were first completed.
@@ -1153,12 +1177,12 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
           <div className="stack">
             <div className="slider-row">
               <span className="small">Brightness</span>
-              <input type="range" min={-100} max={100} value={bc.brightness} onChange={(e) => setBc({ ...bc, brightness: Number(e.target.value) })} />
+              <input type="range" aria-label="Brightness" min={-100} max={100} value={bc.brightness} onChange={(e) => setBc({ ...bc, brightness: Number(e.target.value) })} />
               <span className="value small">{bc.brightness}</span>
             </div>
             <div className="slider-row">
               <span className="small">Contrast</span>
-              <input type="range" min={-100} max={95} value={bc.contrast} onChange={(e) => setBc({ ...bc, contrast: Number(e.target.value) })} />
+              <input type="range" aria-label="Contrast" min={-100} max={95} value={bc.contrast} onChange={(e) => setBc({ ...bc, contrast: Number(e.target.value) })} />
               <span className="value small">{bc.contrast}</span>
             </div>
             <div className="row">
@@ -1209,14 +1233,14 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
               <input type="checkbox" checked={rollLight} onChange={(e) => setRollLight(e.target.checked)} />
               Light background
             </label>
-            <button disabled={busy} onClick={() => applySlowImageOp((img) => subtractBackground(img, rollRadius, rollLight), { op: 'subtractBackground', params: { radius: rollRadius, lightBackground: rollLight } })}>
-              {busy ? 'Working…' : 'Subtract background'}
+            <button disabled={busy} onClick={() => runFilter({ image, filter: 'background', radius: rollRadius, light: rollLight }, { op: 'subtractBackground', params: { radius: rollRadius, lightBackground: rollLight } })}>
+              Subtract background
             </button>
           </div>
           <h4>Gamma and noise</h4>
           <div className="slider-row">
             <span className="small">Gamma</span>
-            <input type="range" min={0.2} max={3} step={0.05} value={gammaValue} onChange={(e) => setGammaValue(Number(e.target.value))} />
+            <input type="range" aria-label="Gamma" min={0.2} max={3} step={0.05} value={gammaValue} onChange={(e) => setGammaValue(Number(e.target.value))} />
             <span className="value small">{gammaValue.toFixed(2)}</span>
           </div>
           <div className="row">
@@ -1226,11 +1250,19 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
             }}>
               Apply gamma
             </button>
-            <button disabled={busy} onClick={() => applySlowImageOp((img) => median(img, 1), { op: 'median', params: { size: 3 } })} title="3×3 median filter: removes dust and speckle noise">
+            <button disabled={busy} onClick={() => runFilter({ image, filter: 'median' }, { op: 'median', params: { size: 3 } })} title="3×3 median filter: removes dust and speckle noise">
               Median filter (3×3)
             </button>
           </div>
-          <button className="link small" style={{ alignSelf: 'flex-start' }} onClick={() => {
+          {filtering !== null && (
+            <div className="row small">
+              <progress aria-label="Progress of the filter" value={filtering} max={1} style={{ flex: 1 }} />
+              <button className="small" onClick={stopFilter}>
+                Cancel filter
+              </button>
+            </div>
+          )}
+          <button className="link small" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => {
             if (window.confirm('Discard every change made to the image?')) applyImageOp(() => work.original, true, null);
           }}>
             Revert to the original image
@@ -1335,7 +1367,7 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
             <summary className="small muted">Advanced</summary>
             <div className="slider-row" style={{ marginTop: 8 }}>
               <span className="small">Peak tolerance</span>
-              <input type="range" min={0} max={20} step={0.5} value={peakTolerance} onChange={(e) => setPeakTolerance(Number(e.target.value))} />
+              <input type="range" aria-label="Peak tolerance" min={0} max={20} step={0.5} value={peakTolerance} onChange={(e) => setPeakTolerance(Number(e.target.value))} />
               <span className="value small">{peakTolerance}</span>
             </div>
             <button className="small" style={{ marginTop: 6 }} onClick={() => commitLanes(detectFor(lanes, (l) => l.isReference))}>
@@ -1385,6 +1417,7 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
           {markerMode === 'existing' ? (
             <div className="stack">
               <select
+                aria-label="Marker"
                 value={chosenMarker ?? ''}
                 onChange={(e) => {
                   setChosenMarker(e.target.value || null);
@@ -1502,6 +1535,7 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
             <span className="small">Threshold</span>
             <input
               type="range"
+              aria-label="Threshold"
               min={1}
               max={255}
               value={avg}
@@ -1516,7 +1550,7 @@ export function Wizard({ labs, initial, startStep, onClose, leaveRef }: Props) {
             <summary className="small muted">Advanced</summary>
             <div className="slider-row" style={{ marginTop: 8 }}>
               <span className="small">Peak tolerance</span>
-              <input type="range" min={0} max={20} step={0.5} value={peakTolerance} onChange={(e) => setPeakTolerance(Number(e.target.value))} />
+              <input type="range" aria-label="Peak tolerance" min={0} max={20} step={0.5} value={peakTolerance} onChange={(e) => setPeakTolerance(Number(e.target.value))} />
               <span className="value small">{peakTolerance}</span>
             </div>
             <button className="small" style={{ marginTop: 6 }} onClick={() => commitLanes(detectFor(lanes, (l) => !l.isReference))}>

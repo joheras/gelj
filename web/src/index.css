@@ -5,13 +5,14 @@
   --border: #d9dde3;
   --text: #1c2430;
   --muted: #5f6b7a;
-  --accent: #1f6feb;
+  --accent: #1a5fcc;
   --accent-contrast: #ffffff;
   --accent-soft: #e3edfd;
   --danger: #c93c37;
-  --ok: #1a7f37;
-  --warn: #9a6700;
+  --ok: #17702f;
+  --warn: #855900;
   --ref: #e8891a;
+  --ref-text: #9a5300;
   --radius: 8px;
   --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 1px 3px rgb(16 24 40 / 10%);
   color-scheme: light;
@@ -38,6 +39,7 @@
     --ok: #4ac26b;
     --warn: #d4a72c;
     --ref: #f0a04b;
+    --ref-text: #f0a04b;
     --shadow: none;
     color-scheme: dark;
   }
@@ -57,6 +59,7 @@
   --ok: #4ac26b;
   --warn: #d4a72c;
   --ref: #f0a04b;
+  --ref-text: #f0a04b;
   --shadow: none;
   color-scheme: dark;
 }
@@ -354,7 +357,7 @@ label.check {
 }
 
 .badge.ref {
-  color: var(--ref);
+  color: var(--ref-text);
 }
 
 .alert {
@@ -565,6 +568,7 @@ table.grid td input[type='text'] {
   border-bottom-width: 2px;
   border-radius: 4px;
   background: var(--surface);
+  color: var(--text);
 }
 
 .stage-bottom {
@@ -884,6 +888,12 @@ table.grid td input[type='text'] {
   border-radius: 6px;
 }
 
+.dendro-wrap.fit svg {
+  max-width: 100%;
+  min-width: 640px;
+  height: auto;
+}
+
 .dendro-wrap {
   overflow: auto;
   background: #fff;
@@ -918,6 +928,10 @@ table.grid td input[type='text'] {
   padding: 16px;
 }
 
+.modal:focus {
+  outline: none;
+}
+
 .modal {
   background: var(--surface);
   border-radius: var(--radius);
@@ -943,6 +957,19 @@ table.grid td input[type='text'] {
   box-shadow: var(--shadow);
 }
 
+/* Medium screens: the result gets the whole width, below its settings. */
+@media (max-width: 1180px) {
+  .compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .compare > .stack:first-child:not(:only-child) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+    align-items: start;
+  }
+}
+
 @media (max-width: 900px) {
   .wizard {
     grid-template-columns: 1fr;
@@ -956,10 +983,6 @@ table.grid td input[type='text'] {
   .wizard .side {
     border-left: none;
     border-top: 1px solid var(--border);
-  }
-
-  .compare {
-    grid-template-columns: 1fr;
   }
 
   .page {

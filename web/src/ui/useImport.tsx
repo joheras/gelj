@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { backupConflicts, importBackup, type ImportCounts } from '../storage/db';
+import { Dialog } from './Dialog';
 import type { ConflictPolicy, ImportConflict } from '../storage/importplan';
 
 interface Question {
@@ -40,38 +41,35 @@ export function useImport(): [(data: unknown[]) => Promise<ImportCounts | null>,
   };
 
   const dialog = question && (
-    <div className="modal-backdrop">
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Some records already exist" style={{ maxHeight: '92vh', overflow: 'auto' }}>
-        <h3 style={{ margin: 0 }}>Some records already exist</h3>
-        <p style={{ margin: 0 }}>
-          {question.conflicts.length === 1 ? 'One record of this file is' : `${question.conflicts.length} records of this file are`} already in this browser with
-          different contents:
-        </p>
-        <ul className="small" style={{ margin: 0, maxHeight: '35vh', overflow: 'auto' }}>
-          {question.conflicts.map((c) => (
-            <li key={`${c.kind}:${c.id}`}>
-              {KIND_LABEL[c.kind]} <b>{c.name}</b>
-              {c.age === 'older' && ' — the file has an older version than yours'}
-              {c.age === 'newer' && ' — the file has a newer version than yours'}
-            </li>
-          ))}
-        </ul>
-        <p className="small muted" style={{ margin: 0 }}>
-          Keeping both adds the versions of the file as copies marked &quot;(imported)&quot;; library references keep your version. Replacing cannot be undone.
-        </p>
-        <div className="row">
-          <button className="primary" autoFocus onClick={() => question.answer('both')}>
-            Keep both
-          </button>
-          <button onClick={() => question.answer('keep')}>Keep mine</button>
-          <button className="danger" onClick={() => question.answer('replace')}>
-            Replace mine
-          </button>
-          <span className="spacer" />
-          <button onClick={() => question.answer(null)}>Cancel</button>
-        </div>
+    <Dialog title="Some records already exist" onClose={() => question.answer(null)} sticky>
+      <p style={{ margin: 0 }}>
+        {question.conflicts.length === 1 ? 'One record of this file is' : `${question.conflicts.length} records of this file are`} already in this browser with
+        different contents:
+      </p>
+      <ul className="small" style={{ margin: 0, maxHeight: '35vh', overflow: 'auto' }}>
+        {question.conflicts.map((c) => (
+          <li key={`${c.kind}:${c.id}`}>
+            {KIND_LABEL[c.kind]} <b>{c.name}</b>
+            {c.age === 'older' && ' — the file has an older version than yours'}
+            {c.age === 'newer' && ' — the file has a newer version than yours'}
+          </li>
+        ))}
+      </ul>
+      <p className="small muted" style={{ margin: 0 }}>
+        Keeping both adds the versions of the file as copies marked &quot;(imported)&quot;; library references keep your version. Replacing cannot be undone.
+      </p>
+      <div className="row">
+        <button className="primary" autoFocus onClick={() => question.answer('both')}>
+          Keep both
+        </button>
+        <button onClick={() => question.answer('keep')}>Keep mine</button>
+        <button className="danger" onClick={() => question.answer('replace')}>
+          Replace mine
+        </button>
+        <span className="spacer" />
+        <button onClick={() => question.answer(null)}>Cancel</button>
       </div>
-    </div>
+    </Dialog>
   );
   return [run, dialog];
 }

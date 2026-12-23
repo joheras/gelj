@@ -32,7 +32,7 @@ function shrink(src: Float32Array, w: number, h: number, f: number): { data: Flo
  * Grey-scale opening with a ball-shaped structuring element of radius `r` (pixels and intensity in the
  * same units): the surface reached by the top of a ball rolled under the intensity landscape.
  */
-function rollBall(src: Float32Array, w: number, h: number, r: number): Float32Array {
+function rollBall(src: Float32Array, w: number, h: number, r: number, onProgress?: (done: number) => void): Float32Array {
   const ri = Math.max(1, Math.floor(r));
   // Ball heights, one row of the structuring element per dy.
   const rows: { dy: number; hw: number; z: Float32Array }[] = [];
@@ -68,6 +68,7 @@ function rollBall(src: Float32Array, w: number, h: number, r: number): Float32Ar
           out[o + x] = v;
         }
       }
+      onProgress?.((erode ? 0 : 0.5) + (y + 1) / h / 2);
     }
     return out;
   };
@@ -102,13 +103,13 @@ function enlarge(small: Float32Array, sw: number, sh: number, w: number, h: numb
  * Rolling-ball background (Sternberg, as ImageJ's "Subtract Background"). For a light background the
  * image is processed inverted. Returns the background in the same orientation as the image.
  */
-export function rollingBallBackground(img: GrayImage, radius: number, lightBackground: boolean): GrayImage {
+export function rollingBallBackground(img: GrayImage, radius: number, lightBackground: boolean, onProgress?: (done: number) => void): GrayImage {
   const { width: w, height: h } = img;
   const src = new Float32Array(w * h);
   for (let i = 0; i < src.length; i++) src[i] = lightBackground ? 255 - img.data[i] : img.data[i];
   const f = shrinkFactor(radius);
   const small = shrink(src, w, h, f);
-  const bg = enlarge(rollBall(small.data, small.w, small.h, radius / f), small.w, small.h, w, h, f);
+  const bg = enlarge(rollBall(small.data, small.w, small.h, radius / f, onProgress), small.w, small.h, w, h, f);
   const out = createImage(w, h);
   for (let i = 0; i < bg.length; i++) {
     // The interpolated background must never exceed the image (ImageJ enforces the same).
@@ -118,9 +119,9 @@ export function rollingBallBackground(img: GrayImage, radius: number, lightBackg
   return out;
 }
 
-/** ImageJ "Subtract Background" with the rolling-ball algorithm. */
-export function subtractBackground(img: GrayImage, radius: number, lightBackground: boolean): GrayImage {
-  const bg = rollingBallBackground(img, radius, lightBackground);
+/** ImageJ "Subtract Background" with the rolling-ball algorithm; `onProgress` receives the fraction done. */
+export function subtractBackground(img: GrayImage, radius: number, lightBackground: boolean, onProgress?: (done: number) => void): GrayImage {
+  const bg = rollingBallBackground(img, radius, lightBackground, onProgress);
   const out = createImage(img.width, img.height);
   for (let i = 0; i < out.data.length; i++) {
     out.data[i] = lightBackground ? 255 - (bg.data[i] - img.data[i]) : img.data[i] - bg.data[i];
@@ -137,23 +138,37 @@ export function gamma(img: GrayImage, g: number): GrayImage {
   return out;
 }
 
-/** Median filter over a (2r+1)x(2r+1) square, edges replicated. Removes speckle noise and dust. */
-export function median(img: GrayImage, r = 1): GrayImage {
-  const { width: w, height: h } = img;
+/**
+ * 3×3 median filter, edges replicated. Removes speckle noise and dust. The three pixels of each column are sorted once
+ * per row; the median of the nine is then that of the largest low, the middle middle and the smallest high value.
+ */
+export function median(img: GrayImage): GrayImage {
+  const { width: w, height: h, data } = img;
   const out = createImage(w, h);
-  const win: number[] = [];
+  const low = new Uint8Array(w);
+  const mid = new Uint8Array(w);
+  const high = new Uint8Array(w);
   for (let y = 0; y < h; y++) {
+    const above = Math.max(0, y - 1) * w;
+    const row = y * w;
+    const below = Math.min(h - 1, y + 1) * w;
     for (let x = 0; x < w; x++) {
-      win.length = 0;
-      for (let dy = -r; dy <= r; dy++) {
-        const yy = Math.min(h - 1, Math.max(0, y + dy));
-        for (let dx = -r; dx <= r; dx++) {
-          const xx = Math.min(w - 1, Math.max(0, x + dx));
-          win.push(img.data[yy * w + xx]);
-        }
-      }
-      win.sort((a, b) => a - b);
-      out.data[y * w + x] = win[win.length >> 1];
+      const a = data[above + x];
+      const b = data[row + x];
+      const c = data[below + x];
+      const small = a < b ? a : b;
+      const large = a < b ? b : a;
+      low[x] = c < small ? c : small;
+      high[x] = c > large ? c : large;
+      mid[x] = a + b + c - low[x] - high[x];
+    }
+    for (let x = 0; x < w; x++) {
+      const l = x > 0 ? x - 1 : 0;
+      const r = x < w - 1 ? x + 1 : x;
+      const lo = Math.max(low[l], low[x], low[r]);
+      const hi = Math.min(high[l], high[x], high[r]);
+      const mi = mid[l] + mid[x] + mid[r] - Math.min(mid[l], mid[x], mid[r]) - Math.max(mid[l], mid[x], mid[r]);
+      out.data[row + x] = lo + mi + hi - Math.min(lo, mi, hi) - Math.max(lo, mi, hi);
     }
   }
   return out;

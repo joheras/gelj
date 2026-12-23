@@ -1,6 +1,6 @@
 // Google Drive user interface: the sync button of the top bar and its panel, the share dialog and the dialog
 // that opens experiments shared by others. Everything renders nothing when Drive is not configured.
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Experiment } from '../core/types';
 import { currentToken } from '../drive/auth';
 import { pickerEnabled } from '../drive/config';
@@ -21,6 +21,8 @@ import {
 } from '../drive/service';
 import { pickSharedFiles, readLinkSharedFile, readSharedFiles, shareExperiments, sharedFileFromHash, type ShareResult } from '../drive/share';
 import type { BackupContents } from '../storage/backup';
+import { restoreAddress } from './route';
+import { Dialog } from './Dialog';
 import { useImport } from './useImport';
 
 function useDrive(): DriveStatus {
@@ -141,29 +143,11 @@ export function DriveButton({ notify }: { notify: (msg: string) => void }) {
           notify={notify}
           onClose={() => {
             setShared(null);
-            if (sharedFileFromHash()) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            if (sharedFileFromHash()) restoreAddress();
           }}
         />
       )}
     </>
-  );
-}
-
-function Modal({ title, onClose, children, busy }: { title: string; onClose: () => void; children: ReactNode; busy?: boolean }) {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy) onClose();
-    };
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [onClose, busy]);
-  return (
-    <div className="modal-backdrop" onClick={(e) => e.target === e.currentTarget && !busy && onClose()}>
-      <div className="modal" role="dialog" aria-label={title} style={{ maxHeight: '92vh', overflow: 'auto' }}>
-        <h3 style={{ margin: 0 }}>{title}</h3>
-        {children}
-      </div>
-    </div>
   );
 }
 
@@ -182,7 +166,7 @@ function DriveDialog({ onClose, onOpenShared }: { onClose: () => void; onOpenSha
   };
 
   return (
-    <Modal title="Google Drive" onClose={onClose} busy={busy}>
+    <Dialog title="Google Drive" onClose={onClose} busy={busy}>
       {!d.on ? (
         <>
           <p style={{ margin: 0 }}>
@@ -294,7 +278,7 @@ function DriveDialog({ onClose, onOpenShared }: { onClose: () => void; onOpenSha
         When the same item was changed on two computers before syncing, both versions are kept: the older one appears as a <i>conflict copy</i>.
         Deleted items go to the Drive trash, where they can be recovered for 30 days.
       </p>
-    </Modal>
+    </Dialog>
   );
 }
 
@@ -332,7 +316,7 @@ export function ShareDialog({ experiments, initial, onClose, notify }: { experim
   };
 
   return (
-    <Modal title="Share through Google Drive" onClose={onClose} busy={busy}>
+    <Dialog title="Share through Google Drive" onClose={onClose} busy={busy}>
       {done ? (
         <>
           <p style={{ margin: 0 }}>
@@ -411,7 +395,7 @@ export function ShareDialog({ experiments, initial, onClose, notify }: { experim
           </div>
         </>
       )}
-    </Modal>
+    </Dialog>
   );
 }
 
@@ -482,7 +466,7 @@ function OpenSharedDialog({ fileId, fileName, onClose, notify }: { fileId: strin
   };
 
   return (
-    <Modal title="Open experiments shared through Google Drive" onClose={onClose} busy={busy}>
+    <Dialog title="Open experiments shared through Google Drive" onClose={onClose} busy={busy}>
       {importDialog}
       {!pickerEnabled() ? (
         <p style={{ margin: 0 }}>
@@ -532,7 +516,7 @@ function OpenSharedDialog({ fileId, fileName, onClose, notify }: { fileId: strin
             </button>
           ))}
       </div>
-    </Modal>
+    </Dialog>
   );
 }
 
@@ -572,7 +556,7 @@ function SharesDialog({ onClose, onPreview, onBrowse, notify }: { onClose: () =>
     });
 
   return (
-    <Modal title="Shared with you" onClose={onClose} busy={!!busy}>
+    <Dialog title="Shared with you" onClose={onClose} busy={!!busy}>
       {importDialog}
       {d.shares.length === 0 ? (
         <p style={{ margin: 0 }}>No new experiments shared with you.</p>
@@ -632,6 +616,6 @@ function SharesDialog({ onClose, onPreview, onBrowse, notify }: { onClose: () =>
           Close
         </button>
       </div>
-    </Modal>
+    </Dialog>
   );
 }

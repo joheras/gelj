@@ -169,6 +169,20 @@ el error por banda y avisar cuando supere el 5 % o se mezclen marcadores (**S**)
 
 ## Fase 3. Uso, rendimiento y adopción
 
+> **Estado (23 de diciembre de 2026): empezada.** Hecho:
+>
+> - **Filtros en un worker**, con progreso y cancelación.
+> - **Compare en pantallas medianas:** por debajo de 1180 px el resultado ocupa todo el ancho, y el dendrograma se ajusta a él.
+> - **Accesibilidad:** contraste mínimo de 4,5:1 en el tema claro, nombres de controles y foco en los diálogos.
+> - **«Informar de un problema»** en Ayuda y en la pantalla de error, con detalles técnicos que se pueden revisar y copiar.
+> - **Versiones citables:** `CITATION.cff`, `CHANGELOG.md` y DOI en Ayuda e informes. Faltan la etiqueta de versión y Zenodo.
+> - **Direcciones por experimento y botón Atrás:** cada pantalla tiene su dirección y su entrada en el historial. Salir del
+>   asistente con Atrás guarda el trabajo, y Adelante lo recupera. Las direcciones solo sirven en el mismo navegador.
+> - **Errores junto a «Next»** y aviso del recorte sin aplicar: se hicieron en la fase 1.
+>
+> Falta: proyecto de ejemplo, separar imágenes y metadatos, tabla editable, recorrido de pruebas
+> completo y español.
+
 | Mejora | Motivo | Esf. |
 |---|---|---|
 | **Proyecto de ejemplo y tutorial** con un gel real redistribuible | La muestra actual es sintética y distinta cada vez; Compare no se puede probar sin terminar un análisis | M |

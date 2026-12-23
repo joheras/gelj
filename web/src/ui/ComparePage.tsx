@@ -158,6 +158,7 @@ export function ComparePage({
   const [output, setOutput] = useState<OutputMode>('dendrogram+images+bands');
   const [fields, setFields] = useState<Field[]>(['lane', 'experiment', 'strain']);
   const [showValues, setShowValues] = useState(false);
+  const [fitWidth, setFitWidth] = useState(true);
   const [result, setResult] = useState<Result | null>(null);
   const [tab, setTab] = useState<'dendrogram' | 'matrix' | 'bands'>('dendrogram');
   const [cutOn, setCutOn] = useState(false);
@@ -175,6 +176,13 @@ export function ComparePage({
   /** Saved comparison last opened or saved (saving again under its name updates it). */
   const [opened, setOpened] = useState<Comparison | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+  /** On medium and small screens the result is below the settings: show it when it is computed. */
+  useEffect(() => {
+    const card = resultRef.current;
+    if (!result || !card || !card.offsetParent) return;
+    if (card.getBoundingClientRect().top > window.innerHeight * 0.6) card.scrollIntoView({ block: 'start' });
+  }, [result]);
 
   useEffect(() => {
     const load = () => void listComparisons().then(setSaved, () => {});
@@ -693,7 +701,7 @@ export function ComparePage({
             </div>
           )}
         </div>
-        <div className="card" style={{ minWidth: 0 }}>
+        <div className="card" ref={resultRef} style={{ minWidth: 0 }}>
           {!result ? (
             <div className="empty">Select lanes and press Compare to build the dendrogram.</div>
           ) : (
@@ -806,6 +814,10 @@ export function ComparePage({
                 <span className="spacer" />
                 {tab === 'dendrogram' ? (
                   <>
+                    <label className="check small" title="Shrink the dendrogram to the width of the page; exports keep their size">
+                      <input type="checkbox" checked={fitWidth} onChange={(e) => setFitWidth(e.target.checked)} />
+                      Fit width
+                    </label>
                     <button onClick={() => svgRef.current && downloadText(`${base}.svg`, svgToString(svgRef.current), 'image/svg+xml')}>SVG</button>
                     <button onClick={async () => svgRef.current && downloadBlob(`${base}.png`, await svgToPngBlob(svgRef.current))}>PNG</button>
                     <button onClick={() => downloadText(`${base}.nwk`, `[${result.title.replace(/[[\]]/g, '')}]${toNewick(result.tree, result.names, support ?? undefined)}`, 'text/plain')}>
@@ -825,7 +837,7 @@ export function ComparePage({
                 )}
               </div>
               {tab === 'dendrogram' ? (
-                <div className="dendro-wrap">
+                <div className={fitWidth ? 'dendro-wrap fit' : 'dendro-wrap'}>
                   <Dendrogram
                     ref={svgRef}
                     tree={result.tree}
