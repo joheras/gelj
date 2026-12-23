@@ -1,0 +1,42 @@
+# Checks GelJ Web (web/) in every pull request, before it is merged and deployed (see deploy-web.yml).
+name: Check GelJ Web
+
+on:
+  pull_request:
+    paths:
+      - 'web/**'
+      - '.github/workflows/check-web.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      # Whole journeys in the Chrome of the runner, with a stand-in for Google.
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-results
+          path: web/e2e-results
+          if-no-files-found: ignore
+          retention-days: 7

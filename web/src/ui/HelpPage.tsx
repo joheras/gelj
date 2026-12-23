@@ -1,5 +1,7 @@
 import { driveEnabled } from '../drive/config';
 import { OfflineCard } from './AppStatus';
+import { ARTICLE, buildLabel } from './buildInfo';
+import { ReportProblem } from './ReportProblem';
 
 export function HelpPage() {
   return (
@@ -33,6 +35,30 @@ export function HelpPage() {
           </p>
         </div>
         <div className="card">
+          <h3>Addresses and the Back button</h3>
+          <p style={{ margin: 0 }}>
+            Every page and experiment has its own address: you can bookmark it, reload it or open it in another tab, and move with the
+            Back and Forward buttons of the browser. If you leave the assistant with Back, your work is kept in <i>Unfinished changes</i>.
+            Addresses only work in this browser, because the data is stored in it. To give an experiment to someone, export or share it.
+          </p>
+        </div>
+        <div className="card">
+          <h3>Citing GelJ</h3>
+          <p style={{ margin: 0 }}>
+            {ARTICLE.text}{' '}
+            <a href={ARTICLE.doi} target="_blank" rel="noreferrer">
+              {ARTICLE.doi}
+            </a>
+          </p>
+          <p className="small muted" style={{ margin: '8px 0 0' }}>
+            Give also the version you used: {buildLabel()}. Reports include it.
+          </p>
+        </div>
+        <div className="card">
+          <h3>Report a problem</h3>
+          <ReportProblem />
+        </div>
+        <div className="card">
           <h3>Workflow</h3>
           <ol>
             <li>
@@ -59,6 +85,13 @@ export function HelpPage() {
               them to the peaks of the target lane. This also works for the marker bands.
             </li>
             <li>
+              <b>Doubtful bands</b> — in step 4.3, tick <i>Doubtful</i> in the band table or press <span className="kbd">d</span> with some bands
+              selected. They are drawn dashed and stay in the analysis, but band-based comparisons and identifications treat them as missing
+              data: a doubtful band adds no match and no difference, and neither does a band of another lane that only matches it. In the band
+              matrix they are <i>?</i>. Curve-based measures ignore the marks. Decide by looking at the gel, not at the dendrogram: marking the
+              bands that do not match makes any two lanes look alike.
+            </li>
+            <li>
               <b>Laboratory</b> — in the last step (or later, from the experiment page) record the laboratory where the gel was run. Manage
               laboratories in the <i>Labs</i> section; the one marked as <i>my lab</i> is preselected for new experiments.
             </li>
@@ -71,6 +104,11 @@ export function HelpPage() {
               UPGMA, UPGMC, single, complete, mean or Ward linkage.
             </li>
           </ol>
+          <p className="small muted" style={{ margin: 0 }}>
+            The assistant saves your work as you go. If you leave it, or the page closes, resume it from <i>Unfinished changes</i> on the
+            Experiments page. When you edit a finished experiment, its results stay as they were until you press <i>Finish</i>. Unfinished
+            changes stay in this browser: they are not synced or exported.
+          </p>
         </div>
         <div className="card">
           <h3>Lane details and your own fields</h3>
@@ -101,6 +139,39 @@ export function HelpPage() {
               <i>Cluster</i> column. <i>Clusters CSV</i> exports the assignment; the cut-off is saved with the comparison.
             </li>
             <li>
+              <b>Typing</b> — this tab gives the number of types and Simpson&apos;s index of diversity (the discriminatory index) at several
+              cut-offs. Marker lanes do not count. If some isolates are in several lanes, choose the field that identifies them, such as the
+              strain number: each isolate then counts once, and the <i>Replicates</i> table shows how similar its lanes are and the highest
+              cut-off that keeps them together. Replicates run in different gels are the best guide to choose a cut-off. The index describes
+              the method only if the isolates are unrelated.
+            </li>
+            <li>
+              <b>PulseNet settings</b> — this button sets the values with which PulseNet compares PFGE patterns: Dice, UPGMA, and a tolerance
+              and an optimisation of 1.5% of the lane length. All the lanes must be normalised with the same marker. The
+              optimisation makes the lanes look more alike, so a cut-off chosen without it can join different types: check it with replicates.
+              PulseNet uses{' '}
+              <i>Salmonella</i> Braenderup H9812 cut with XbaI, which is not among the built-in markers: define it once in step 3.3, pasting the
+              sizes given in{' '}
+              <a href="https://doi.org/10.1128/JCM.43.3.1045-1050.2005" target="_blank" rel="noreferrer">
+                Hunter et al. (2005)
+              </a>
+              , and choose it in your other gels.
+            </li>
+            <li>
+              <b>Colour strips</b> — open <i>Colour strips</i> above the dendrogram to draw metadata such as the country or your own fields
+              as columns of colours next to the tree, with their legend below. Each strip has at most nine colours (five in greyscale): with more
+              values, the most frequent ones get a colour and the others share a grey. The strips are in the exports and the report, and are
+              saved with the comparison.
+            </li>
+            <li>
+              <b>iTOL</b> — this button downloads a ZIP with the tree and its annotations (names, clusters and colour strips) for{' '}
+              <a href="https://itol.embl.de" target="_blank" rel="noreferrer">
+                iTOL
+              </a>
+              . Unzip it, upload <i>tree.nwk</i> there and drag the other files onto the tree. GelJ Web sends nothing: the names and metadata
+              leave your computer when you upload them.
+            </li>
+            <li>
               <b>Colours</b> — open <i>Colours</i> above the dendrogram to pick a palette (default, colour-blind safe, or greyscale for
               black-and-white printing), change the colour of the branches, band ticks, node values, bootstrap values and cut-off line, and
               give each cluster of the current cut-off its own colour (clusters are identified by their number). <i>Reset</i> restores the
@@ -108,15 +179,22 @@ export function HelpPage() {
               under the same name updates the opened comparison.
             </li>
             <li>
-              <b>Bootstrap</b> — resamples the characters (band classes for band-based measures, profile points for curve-based ones) and
+              <b>Bootstrap</b> — resamples the characters (band classes for band-based measures, blocks of the profile for curve-based ones) and
               rebuilds the tree. The number at each branch (blue by default) is the percentage of replicates that contain the same group of lanes; values
-              above about 70% indicate a robust group. Together with the cophenetic correlation it tells how well the dendrogram represents
+              above about 70% indicate a robust group. Branches that only reflect the order in which equally similar lanes were joined have no value. Together with the cophenetic correlation it tells how well the dendrogram represents
               the data.
             </li>
             <li>
               <b>Optimisation and tolerance</b> — the <i>tolerance</i> is the largest difference between two bands counted as the same band;
               the <i>optimisation</i> (as in GelCompar II and BioNumerics) lets two whole lanes shift by up to that amount before their bands
-              are matched, compensating for lanes that ran slightly faster or slower. Both are percentages of the molecular-weight range.{' '}
+              are matched, compensating for lanes that ran slightly faster or slower. Both are percentages of what you choose:{' '}
+              <i>the molecular-weight range</i> of the compared lanes, as in GelJ (it is laxer for small bands than for large ones, and adding
+              lanes can change the similarity of the others); <i>the weight of each band</i>, the same proportion for every band, which also
+              serves for lanes with different markers; or <i>the lane length</i>, the distance between bands on the gel, as in GelCompar II
+              and BioNumerics, only for lanes normalised with the same marker. The last two do not depend on the lanes compared.
+              The same number means something different in each: for PFGE, start with about 1–1.5% of the lane length or 5% of the weight.
+              Unless you choose one, the app uses 1.5% of the lane length for lanes with the same marker and 5% of the weight otherwise.
+              Saved comparisons keep the tolerance they were saved with (the older ones, the molecular-weight range).{' '}
               <i>Optimise tolerance…</i> builds the dendrogram of the selected lanes for a grid of tolerances and optimisations and scores
               each setting by the cophenetic correlation (how faithfully the dendrogram represents the similarities) and, if you choose a
               field with known groups (e.g. MLST or a reference typing), by the adjusted Rand index between those groups and the clusters at
@@ -128,7 +206,18 @@ export function HelpPage() {
             <li>
               <b>Band matching</b> — groups the bands of all compared lanes into band classes using the tolerance (two bands of the same lane
               are never in the same class). The table shows which lane has a band in each class; export it as CSV or as a NEXUS 0/1 matrix
-              for PAUP*, SplitsTree, MrBayes, PAST or other population-genetics software.
+              for PAUP*, SplitsTree, MrBayes, PAST or other population-genetics software. The dendrogram matches the bands of each pair of
+              lanes, so its similarities can differ from those of the classes; tick <i>Compute the similarities from the band classes</i> to
+              use the same bands in the dendrogram, the matrix and the bootstrap (adding lanes can then change the classes).
+              The bands of a class are all within the tolerance of its mean. Where bands are close together the classes can still separate
+              two lanes that match as a pair: check that known duplicates share their classes.
+            </li>
+            <li>
+              <b>Molecular weights</b> — step 3.3 shows the error that the migration model makes at each band of the marker. A curve with an R²
+              close to 1 can still be far off at the ends of the marker. <i>Interpolation between the marker bands</i> gives the exact
+              weight at every marker band; it usually has smaller errors between bands too, but not for every marker: compare the column{' '}
+              <i>Error if left out</i>. The choice is saved with the experiment and written in its report; experiments already analysed
+              keep their weights.
             </li>
           </ul>
         </div>
@@ -170,8 +259,8 @@ export function HelpPage() {
                 Google&apos;s e-mail or <i>Find in Google Drive…</i>.
               </li>
               <li>
-                <b>Sign out</b> stops syncing and revokes GelJ Web&apos;s access; nothing is deleted in this browser or in Drive. You can also
-                remove access at <a href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer">myaccount.google.com</a>.
+                <b>Sign out</b> stops syncing and asks Google to remove GelJ Web&apos;s access; nothing is deleted in this browser or in Drive. If
+                Google cannot be asked (offline, or the session has expired) the app tells you, and you can remove the access at <a href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer">myaccount.google.com</a>.
               </li>
             </ul>
           </div>
@@ -189,8 +278,8 @@ export function HelpPage() {
             <li>
               <b>Identifying lanes</b> — select one or several lanes and press <i>Identify</i> (also available per lane on the experiment page,
               and for the selected lanes on the comparison page). Every library lane is ranked by its similarity to each lane with the chosen
-              measure; band-based measures use the tolerance as a percentage of the molecular-weight range of the lane and the library, so
-              lanes normalised with different markers are compared through their molecular weights. A lane is <i>identified</i> as the type
+              measure; band-based measures use the tolerance chosen, or the one proposed for the lane and the library, as on the comparison page;
+              lanes normalised with different markers can be compared through their molecular weights. A lane is <i>identified</i> as the type
               of its closest reference when the similarity reaches the cut-off (or, for Euclidean and Manhattan, the distance stays below it);
               otherwise it is shown as unidentified. A lane in the library is never matched with itself.
             </li>
@@ -229,7 +318,7 @@ export function HelpPage() {
             imported before are unselected.
           </p>
           <p style={{ margin: 0 }}>
-            Lanes keep their details (genus, species, strain, country, MLST, comments; extra fields go to the comments), bands and molecular
+            Lanes keep their details (genus, species, strain, country, MLST, comments and extra fields), bands and molecular
             weights. When the reference lanes and the marker are known, the lanes are normalised again by GelJ Web and the preview shows how
             close the new molecular weights are to the desktop's. Desktop markers become user markers, labs become laboratories, and backups
             made by an up-to-date desktop also bring study names and comparisons. Unfinished experiments cannot be imported (they are
@@ -299,6 +388,18 @@ export function HelpPage() {
               </tr>
               <tr>
                 <td>
+                  <span className="kbd">d</span>
+                </td>
+                <td>Mark the selected bands as doubtful, or as firm again (step 4.3)</td>
+              </tr>
+              <tr>
+                <td>
+                  <span className="kbd">↑</span>/<span className="kbd">↓</span>
+                </td>
+                <td>In the band table: move the band 1 px on the gel (10 px with Shift). In the lane table: change the value</td>
+              </tr>
+              <tr>
+                <td>
                   <span className="kbd">Shift</span>/<span className="kbd">Ctrl</span>+click, <span className="kbd">Shift</span>+drag
                 </td>
                 <td>Select several bands of a lane (on the lane or its profile)</td>
@@ -323,13 +424,6 @@ export function HelpPage() {
               </tr>
             </tbody>
           </table>
-        </div>
-        <div className="card">
-          <h3>Citation</h3>
-          <p style={{ margin: 0 }}>
-            Heras J, Domínguez C, Mata E, Pascual V, Lozano C, Torres C, Zarazaga M. GelJ – a tool for analyzing DNA fingerprint gel
-            images. <i>BMC Bioinformatics</i> 16:270 (2015).
-          </p>
         </div>
       </div>
     </div>

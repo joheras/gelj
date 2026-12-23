@@ -23,7 +23,7 @@ interface GoogleAccounts {
       callback: (r: TokenResponse) => void;
       error_callback?: (e: { type: string; message?: string }) => void;
     }): TokenClient;
-    revoke(token: string, done?: () => void): void;
+    revoke(token: string, done?: (r?: { successful?: boolean }) => void): void;
     hasGrantedAllScopes(r: TokenResponse, ...scopes: string[]): boolean;
   };
 }
@@ -149,17 +149,23 @@ async function doRequestToken(opts: { consent?: boolean; loginHint?: string }): 
   });
 }
 
-/** Revokes GelJ Web's access to the user's Drive and forgets the token. */
-export async function revokeToken(): Promise<void> {
+/**
+ * Forgets the token and revokes GelJ Web's access to the user's Drive. False if Google could not be asked to
+ * revoke it (no valid token any more, or offline) or did not do it.
+ */
+export async function revokeToken(): Promise<boolean> {
   const t = currentToken();
   memoryToken = null;
   writeToken(null);
-  if (!t) return;
+  if (!t) return false;
   try {
     await loadScript(GIS);
-    await new Promise<void>((resolve) => window.google?.accounts?.oauth2.revoke(t, resolve) ?? resolve());
+    const oauth2 = window.google?.accounts?.oauth2;
+    if (!oauth2) return false;
+    return await new Promise<boolean>((resolve) => oauth2.revoke(t, (r) => resolve(r?.successful === true)));
   } catch {
-    // Offline: the token expires by itself within an hour; access can also be removed at myaccount.google.com.
+    // Offline: the token expires by itself within an hour.
+    return false;
   }
 }
 

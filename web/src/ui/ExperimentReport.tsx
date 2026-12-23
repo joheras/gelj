@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { extraValue, laneFieldsOf } from '../core/lanefields';
-import { migrationModel } from '../core/normalise';
+import { calibrated, calibrationErrors, isInterpolation, migrationModel } from '../core/normalise';
 import { describeStep, fitParameters, formatDateTime, formatNumber } from '../core/report';
 import { labLabel, type Experiment, type Lab, type Lane, type Marker, type NormalisedLane } from '../core/types';
 import { BUILD } from './buildInfo';
@@ -35,12 +35,14 @@ const LAYOUTS: Record<NonNullable<Experiment['bandTable']>['layout'], string> = 
 const mwText = (v: number) => (Number.isFinite(v) ? String(Number(v.toPrecision(4))) : '–');
 
 /** Printable report of an analysed gel: images, preprocessing, lanes, normalisation and bands. */
-export function ExperimentReport({ experiment: e, marker, lab, unsaved, onClose }: Props) {
+export function ExperimentReport({ experiment: e, marker: storedMarker, lab, unsaved, onClose }: Props) {
   const [generated] = useState(() => new Date());
   const lanes = e.lanes;
   const extraFields = laneFieldsOf(e);
   const refs = lanes.filter((l) => l.isReference);
   const normOf = (l: Lane) => e.normalised.find((n) => n.laneId === l.id);
+  const marker = useMemo(() => storedMarker && calibrated(storedMarker, e.fitMethod), [storedMarker, e.fitMethod]);
+  const interpolated = !!marker && isInterpolation(marker);
   const fit = useMemo(() => {
     try {
       return marker ? migrationModel(marker) : null;
@@ -48,6 +50,12 @@ export function ExperimentReport({ experiment: e, marker, lab, unsaved, onClose 
       return null;
     }
   }, [marker]);
+  /** Mean error (%) of a marker band when it is left out of the interpolation. */
+  const leftOut = useMemo(() => {
+    if (!marker || !interpolated) return null;
+    const errors = calibrationErrors(marker).flatMap((b) => (b.leftOut === null ? [] : [Math.abs(b.leftOut)]));
+    return errors.length ? errors.reduce((a, b) => a + b, 0) / errors.length : null;
+  }, [marker, interpolated]);
 
   const images: ReportImage[] = useMemo(() => {
     // The size of the original image is not stored: it is read when the image loads (NaN until then).
@@ -66,6 +74,7 @@ export function ExperimentReport({ experiment: e, marker, lab, unsaved, onClose 
   const [originalSize, setOriginalSize] = useState<{ width: number; height: number } | null>(null);
   const shownImages = images.map((img, i) => (i === 0 && originalSize ? { ...img, ...originalSize } : img));
 
+  const doubtful = lanes.reduce((s, l) => s + (normOf(l)?.uncertain?.length ?? 0), 0);
   const totalBands = lanes.filter((l) => !l.isReference).reduce((s, l) => s + (normOf(l)?.mw.length ?? 0), 0);
   const steps = e.preprocessing;
   const sameImage = e.originalImage === e.image;
@@ -89,9 +98,9 @@ export function ExperimentReport({ experiment: e, marker, lab, unsaved, onClose 
     steps && steps.length > 0 ? `It was preprocessed as follows: ${steps.map(describeStep).map(lower).join('; ')}.` : '',
     `${lanes.length} lanes were defined (${refs.length} reference lane${refs.length === 1 ? '' : 's'}) on a ${e.darkBackground ? 'dark' : 'light'} background.`,
     marker
-      ? `Lanes were normalised with the ${marker.name} marker (${e.referenceMw.length} bands used) by interpolating the marker band positions across the gel and warping every lane with a cubic spline; molecular weights were computed with the ${fit?.model.name ?? 'fitted'} migration model${fit ? ` (${fit.model.formula}; R² = ${fit.rSquared.toFixed(4)})` : ''}.`
+      ? `Lanes were normalised with the ${marker.name} marker (${e.referenceMw.length} bands used) by interpolating the marker band positions across the gel and warping every lane with a cubic spline; molecular weights were computed ${interpolated ? 'by monotone cubic interpolation of the logarithm of the weight between the marker bands' : `with the ${fit?.model.name ?? 'fitted'} migration model${fit ? ` (${fit.model.formula}; R² = ${fit.rSquared.toFixed(4)})` : ''}`}.`
       : '',
-    `${totalBands} bands were detected in the ${lanes.length - refs.length} sample lanes.`,
+    `${totalBands} bands were detected in the ${lanes.length - refs.length} sample lanes${doubtful ? `, ${doubtful} of them marked as doubtful` : ''}.`,
   ]
     .filter(Boolean)
     .join(' ');
@@ -234,8 +243,12 @@ export function ExperimentReport({ experiment: e, marker, lab, unsaved, onClose 
               ? ([
                   ['Migration model', fit.model.name],
                   ['Formula', <span className="mono">{fit.model.formula}</span>],
-                  ['Parameters', <span className="mono">{fitParameters(fit)}</span>],
-                  ['Goodness of fit', `R² = ${fit.rSquared.toFixed(5)}, SSE = ${formatNumber(fit.sse)}`],
+                  ...(interpolated
+                    ? [['Goodness of fit', `Passes through every marker band${leftOut === null ? '' : `; mean error of a band left out: ${leftOut.toFixed(1)}%`}`]]
+                    : [
+                        ['Parameters', <span className="mono">{fitParameters(fit)}</span>],
+                        ['Goodness of fit', `R² = ${fit.rSquared.toFixed(5)}, SSE = ${formatNumber(fit.sse)}`],
+                      ]),
                 ] as [string, ReactNode][])
               : []),
           ]}
@@ -314,7 +327,7 @@ export function ExperimentReport({ experiment: e, marker, lab, unsaved, onClose 
                       <tr key={i}>
                         <td className="num">{i + 1}</td>
                         <td className="num">{n.positions[i].toFixed(1)}</td>
-                        <td className="num">{mwText(mw)}</td>
+                        <td className="num">{mwText(mw)}{n.uncertain?.includes(i) ? ' ?' : ''}</td>
                       </tr>
                     ))
                   )}
@@ -323,7 +336,7 @@ export function ExperimentReport({ experiment: e, marker, lab, unsaved, onClose 
             );
           })}
         </div>
-        <p className="report-note">Positions are measured from the top of the normalised lane ({e.normalised[0]?.height ?? '–'} px long).</p>
+        <p className="report-note">Positions are measured from the top of the normalised lane ({e.normalised[0]?.height ?? '–'} px long).{doubtful > 0 && ' ? = doubtful band, left out of comparisons.'}</p>
       </ReportSection>
 
       <ReportSection title={title('Image checksums')}>
@@ -382,7 +395,7 @@ function NormalisedGel({ lanes, normalised, marker }: { lanes: Lane[]; normalise
           <rect x={xs[i]} y={0} width={widths[i]} height={H} fill="none" stroke="#666" strokeWidth={0.5} />
           {n.positions.map((p, k) => {
             const y = (p / (n.height || refH)) * H;
-            return <line key={k} x1={xs[i] + widths[i]} x2={xs[i] + widths[i] + (lane.isReference ? 6 : 4)} y1={y} y2={y} stroke="#000" strokeWidth={lane.isReference ? 2 : 1.2} />;
+            return <line key={k} x1={xs[i] + widths[i]} x2={xs[i] + widths[i] + (lane.isReference ? 6 : 4)} y1={y} y2={y} stroke="#000" strokeWidth={lane.isReference ? 2 : 1.2} strokeDasharray={n.uncertain?.includes(k) ? '1.5 1' : undefined} />;
           })}
           <text x={xs[i] + widths[i] / 2} y={H + 10} fontSize={10} fill="#111" transform={`rotate(45 ${xs[i] + widths[i] / 2} ${H + 10})`}>
             {lane.name.length > 14 ? lane.name.slice(0, 13) + '…' : lane.name}

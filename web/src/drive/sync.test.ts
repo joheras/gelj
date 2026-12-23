@@ -35,6 +35,11 @@ class FakeDrive {
         check();
         return [...this.files.values()].filter((f) => !f.trashed).map(({ id, kind, rid, hash, modifiedTime }) => ({ id, kind, rid, hash, modifiedTime }));
       },
+      stat: async (id) => {
+        check();
+        const f = this.files.get(id);
+        return f && !f.trashed ? { id: f.id, kind: f.kind, rid: f.rid, hash: f.hash, modifiedTime: f.modifiedTime } : null;
+      },
       download: async (id) => {
         check();
         this.downloads++;
@@ -92,7 +97,7 @@ class Computer {
   data: Record<Kind, Map<string, AnyRecord>> = { experiments: new Map(), markers: new Map(), comparisons: new Map(), labs: new Map(), library: new Map() };
   state: SyncState = emptyState('me@example.org');
   store: LocalStore = {
-    list: async (kind) => [...this.data[kind].values()].map((r) => structuredClone(r)),
+    hashes: async (kind) => new Map(await Promise.all([...this.data[kind].values()].map(async (r) => [r.id, await hashRecord(r)] as const))),
     get: async (kind, id) => structuredClone(this.data[kind].get(id)),
     put: async (kind, rs) => rs.forEach((r) => this.data[kind].set(r.id, structuredClone(r))),
     remove: async (kind, ids) => ids.forEach((id) => this.data[kind].delete(id)),
@@ -456,5 +461,118 @@ describe('Drive sync', () => {
   it('hashes records independently of key order', async () => {
     expect(await hashRecord({ a: 1, b: [1, { c: 2, d: 3 }] })).toBe(await hashRecord({ b: [1, { d: 3, c: 2 }], a: 1 }));
     expect(await hashRecord({ a: 1 })).not.toBe(await hashRecord({ a: 2 }));
+  });
+});
+
+describe('sync when something goes wrong', () => {
+  async function bothChanged(localNewer: boolean) {
+    const drive = new FakeDrive();
+    const a = new Computer(drive);
+    const b = new Computer(drive);
+    a.data.experiments.set('e', exp('e', 'Base'));
+    await a.sync();
+    await b.sync();
+    const first = exp('e', localNewer ? 'B' : 'A');
+    const second = exp('e', localNewer ? 'A' : 'B');
+    a.data.experiments.set('e', localNewer ? second : first);
+    b.data.experiments.set('e', localNewer ? first : second);
+    await b.sync();
+    return { drive, a, b };
+  }
+
+  it('does not lose the local version when the browser cannot store the conflict copy', async () => {
+    const { a } = await bothChanged(false);
+    const put = a.store.put;
+    a.store.put = async (kind, rs) => {
+      if (rs.some((r) => r.id !== 'e')) throw new Error('quota');
+      await put(kind, rs);
+    };
+    await a.sync();
+    expect(a.experiments().map((e) => e.name)).toEqual(['A']);
+    a.store.put = put;
+    await a.sync();
+    expect(a.experiments().map((e) => e.name.slice(0, 8)).sort()).toEqual(['A (confl', 'B']);
+  });
+
+  it('adds a single conflict copy however often the upload fails', async () => {
+    const { a, drive } = await bothChanged(true);
+    for (let i = 0; i < 3; i++) {
+      const client = drive.client();
+      client.upload = async () => {
+        throw new DriveError('offline', 0);
+      };
+      await expect(syncOnce(a.store, client, a.state)).rejects.toThrow('offline');
+    }
+    await a.sync();
+    expect(a.experiments()).toHaveLength(2);
+  });
+
+  it('keeps both versions when another computer uploads during the sync', async () => {
+    const drive = new FakeDrive();
+    const a = new Computer(drive);
+    const b = new Computer(drive);
+    a.data.experiments.set('e', exp('e', 'Base'));
+    await a.sync();
+    await b.sync();
+    b.data.experiments.set('e', exp('e', 'B'));
+    a.data.experiments.set('e', exp('e', 'A'));
+    const client = drive.client();
+    const list = client.listRecords;
+    client.listRecords = async () => {
+      const files = await list();
+      await b.sync(); // between the listing and the upload of A
+      return files;
+    };
+    a.state = (await syncOnce(a.store, client, a.state)).state;
+    await a.sync(); // finds the conflict
+    await a.sync(); // uploads the copy
+    await b.sync();
+    for (const c of [a, b]) expect(c.experiments().map((e) => e.name[0]).sort()).toEqual(['A', 'B']);
+  });
+
+  it('does not delete a record because the listing of Drive misses it', async () => {
+    const drive = new FakeDrive();
+    const a = new Computer(drive);
+    a.data.experiments.set('e', exp('e'));
+    a.data.experiments.set('f', exp('f'));
+    await a.sync();
+    const client = drive.client();
+    const list = client.listRecords;
+    client.listRecords = async () => (await list()).filter((x) => x.rid !== 'f');
+    const res = await syncOnce(a.store, client, a.state);
+    expect(res.deletedLocal).toBe(0);
+    expect(a.experiments()).toHaveLength(2);
+  });
+
+  it('reads only the experiments that changed', async () => {
+    const drive = new FakeDrive();
+    const a = new Computer(drive);
+    for (const id of ['1', '2', '3']) a.data.experiments.set(id, exp(id));
+    await a.sync();
+    const read: string[] = [];
+    const get = a.store.get;
+    a.store.get = (kind, id) => (read.push(id), get(kind, id));
+    await a.sync();
+    expect(await pendingChanges(a.store, a.state)).toBe(0);
+    expect(read).toEqual([]);
+    edit(a, '2', { name: 'changed' });
+    await a.sync();
+    expect(new Set(read)).toEqual(new Set(['2']));
+  });
+
+  it('leaves an experiment saved during the sync for the next one', async () => {
+    const drive = new FakeDrive();
+    const a = new Computer(drive);
+    a.data.experiments.set('1', exp('1', 'first'));
+    const hashes = a.store.hashes;
+    a.store.hashes = async (kind) => {
+      const h = await hashes(kind);
+      if (kind === 'experiments') edit(a, '1', { name: 'second' });
+      return h;
+    };
+    expect((await a.sync()).uploaded).toBe(0);
+    a.store.hashes = hashes;
+    expect((await a.sync()).uploaded).toBe(1);
+    expect(drive.live('experiments')[0].content).toContain('second');
   });
 });

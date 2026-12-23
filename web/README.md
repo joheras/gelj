@@ -24,7 +24,8 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
   - **Copy bands between lanes**: select several bands (Shift/Ctrl-click, Shift-drag, Ctrl+A) and copy
     them, or all the bands of the lane, to other lanes of the same group (side panel, or Ctrl+C / Ctrl+V),
     at the same relative position (or image row), optionally snapped to the target lane's peaks.
-- Drafts can be saved and resumed; completed experiments can be re-edited.
+- The assistant saves the unfinished work automatically (only in the browser, apart from the experiments), to resume it later;
+  a completed experiment that is edited again stays as it was until the new analysis is finished.
 - **Comparison** of lanes from any experiments, chosen with a searchable experiment selector (name, laboratory, date or lane
   metadata; keyboard accessible, suited to hundreds of experiments) and a compact per-experiment summary of the selection: Dice, Jaccard, band difference, Jeffrey's X and Ochiai
   (with a tolerance) or Pearson, cosine, Euclidean and Manhattan on densitometric curves; UPGMA, UPGMC,
@@ -33,11 +34,23 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
   - **Cut-off**: cut the dendrogram at a similarity (or distance) level to define clusters (e.g. PFGE
     pulsotypes); clusters are coloured, listed in a *Cluster* column, exported as CSV and saved with the
     comparison.
+  - **Typing summary**: number of types and Simpson's index of diversity (Hunter & Gaston), with its 95% interval (Grundmann et
+    al.), at several cut-offs; each isolate counts once when a field identifies its replicate lanes. A replicate table gives the
+    similarity between the lanes of each isolate and the highest cut-off that keeps them together. Exported as CSV and in the report.
   - **Editable colours**: palette presets (default, colour-blind safe Okabe–Ito, greyscale for print), base colours (branches,
     band ticks, node and bootstrap values, cut-off line) and one colour per cluster, saved with the comparison and used in the
     SVG/PNG exports and the report.
-  - **Bootstrap** support of the branches (band classes or profile points resampled with replacement),
+  - **Doubtful bands** can be marked in the assistant; comparisons and identifications treat them as missing data.
+  - **PulseNet settings** with one click: Dice, UPGMA, tolerance and optimisation of 1.5% of the lane length. The H9812 size standard
+    is not built in; its sizes can be pasted when defining a marker.
+  - **Colour strips**: metadata fields drawn as columns of colours next to the dendrogram, with a legend, saved with the comparison.
+  - **iTOL export**: ZIP with the tree (Newick), labels, clusters and colour strips as iTOL annotation files.
+  - **Bootstrap** support of the branches (band classes or blocks of the profile resampled with replacement),
     shown on the dendrogram and written in the Newick export.
+  - **Band tolerance** as a percentage of the lane length (default for lanes with the same marker, 1.5%), of the weight of
+    each band (default otherwise, 5%), or of the molecular-weight range of the compared lanes (as GelJ). The first two do
+    not change with the lanes compared. The similarities can also be computed from the band classes, so that the dendrogram, the band matrix and
+    the bootstrap use the same bands. Comparisons saved without these settings are computed as before.
   - **Band matching**: band classes built with the comparison tolerance and the binary presence/absence
     matrix, exported as CSV or NEXUS for population-genetics and phylogenetics software.
   - **Optimisation and tolerance analysis** (as in GelCompar II/BioNumerics): an optional *optimisation*
@@ -115,9 +128,15 @@ Requires Node.js ≥ 20.
 ```bash
 npm install
 npm run dev      # development server
-npm test         # unit tests of the algorithms (src/core)
+npm test         # unit tests (algorithms, storage and sync)
+npm run test:e2e # whole journeys in Google Chrome, on a build made for the tests
 npm run build    # static build in dist/
 ```
+
+The end-to-end tests (`e2e/`, Playwright) use the Chrome installed in the computer and never contact Google:
+`e2e/drive.ts` stands in for its sign-in and Drive, so they do not replace a trial with a real account. A test also
+fails if the page reports an error. When one fails, `npx playwright show-trace e2e-results/<test>/trace.zip` shows
+every step.
 
 Google Drive features need `VITE_GOOGLE_CLIENT_ID` (and `VITE_GOOGLE_API_KEY` for the Picker) at build time,
 e.g. in `.env.local`; on GitHub they come from the repository variables `GOOGLE_CLIENT_ID` and `GOOGLE_API_KEY`
@@ -133,12 +152,14 @@ The analysis reports print the version from `package.json` and the commit of the
   spline, normalisation, similarity measures and clustering, background subtraction and filters,
   band matching, dendrogram cut-off and bootstrap, identification against the reference library,
   band-table parsing (`bandtable.ts`).
-- `src/storage/` — IndexedDB persistence and JSON import/export.
+- `src/storage/` — IndexedDB persistence and JSON import/export. An experiment is split into its data, its gel images and
+  its lane images (`db.ts`); lists use `ExperimentInfo`, without images, and `getExperiment` reads it whole.
 - `src/drive/` — optional Google Drive sync and sharing (sync algorithm, Drive REST client, Google sign-in).
 - `src/ui/` — React interface.
 - `src/pwa.ts`, `pwa/` — offline/installable app: `pwa/sw.js` is the service-worker template and
   `pwa/plugin.js` a Vite plugin that, after `vite build`, writes `dist/sw.js` with the list of all built
   files to precache and a version hash of their contents (no service worker in `npm run dev`).
+  `pwa/csp.js` adds a Content Security Policy to the built page: a new external address must be added there.
   `public/manifest.webmanifest` is the web app manifest; `scripts/icons.sh` regenerates `public/icons/` from
   `public/favicon.svg` (ImageMagick).
 
@@ -159,8 +180,10 @@ HTTPS or `localhost`.
 - Hierarchical clustering uses the Lance–Williams update formulas on the distance matrix; "Mean linkage"
   is the mean of all pairwise distances in the merged cluster, as in Weka. Results can differ slightly from
   the modified Weka build used by GelJ, mainly for UPGMC and Ward.
-- The band-matching tolerance is a percentage of the molecular-weight range of all compared lanes (GelJ
-  used the range of the first lane), and bands are paired one-to-one with an optimal (symmetric) matching.
+- The band-matching tolerance is by default a percentage of the lane length or of the weight of each band (see above). It
+  can also be a percentage of the molecular-weight range of all compared lanes (GelJ used the range of the first lane). Bands are paired one-to-one with an optimal (symmetric) matching.
+- The molecular weights can be interpolated between the marker bands (monotone cubic, log scale) instead of using the
+  curve stored in the marker. It is chosen for each experiment; the assistant shows the error of the model at each band.
 - Euclidean and Manhattan distances are computed on profiles scaled to [0, 1] and averaged per point.
 - Where the migration model gives an undefined or non-positive molecular weight (e.g. logarithmic models
   below the last marker band), the weight is interpolated log-linearly between the marker bands; GelJ kept

@@ -98,4 +98,4 @@ Using the hosted version is subject to its [terms of use](https://joheras.github
 If you use GelJ in your research, please cite:
 
 > Heras J, Domínguez C, Mata E, Pascual V, Lozano C, Torres C, Zarazaga M. GelJ – a tool for analyzing
-> DNA fingerprint gel images. *BMC Bioinformatics* 16:270 (2015).
+> DNA fingerprint gel images. *BMC Bioinformatics* 16:270 (2015). https://doi.org/10.1186/s12859-015-0703-0

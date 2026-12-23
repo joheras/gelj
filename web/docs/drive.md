@@ -67,7 +67,8 @@ about one hour; there is no refresh token and no client secret (both would need 
 - While nobody uses the app (no clicks) for more than an hour, changes made meanwhile on other computers are
   not pulled; the first click catches up. Local changes cannot happen without clicks, so nothing local is
   ever left unsent while the app is in use.
-- *Sign out* revokes the token (`google.accounts.oauth2.revoke`) and turns sync off. It deletes nothing,
+- *Sign out* turns sync off, forgets the token and revokes the access (`google.accounts.oauth2.revoke`). That needs a valid
+  token and a connection: otherwise the app says that the access has to be removed in the Google account. It deletes nothing,
   locally or in Drive; signing in again with the same account resumes incrementally.
 
 ### Where the data lives
@@ -153,6 +154,12 @@ When a record changed on two computers before either synced, **both versions are
   the local version becomes a conflict copy.
 - **Reference-library entries** (a lane's type name and a comment) cannot be duplicated, since their id is
   the lane: this computer's version wins; the previous one remains in the file's Drive revision history.
+
+The copy and the version that replaces the local one are written in a single database transaction, and the id of the
+copy depends on its contents, so an interrupted sync neither loses a version nor adds repeated copies. Just before
+replacing a Drive file its hash is read again: if another computer changed it after the listing, nothing is uploaded and
+the next sync resolves the conflict. Likewise, a file missing from the listing is looked up by its id before the local
+record is deleted.
 
 Conflict copies are uploaded on the next sync, so every computer ends up with both. Each conflict adds a
 note to *Sync notes* in the Drive panel.

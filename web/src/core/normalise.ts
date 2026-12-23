@@ -5,7 +5,7 @@
 // 2. Each lane is resized to the size of the marker reference lane and warped
 //    with a cubic spline so that its marker bands land on the reference positions.
 // 3. Band positions are converted to molecular weights with the marker's migration model.
-import { fitCurve, type FitResult } from './curvefit';
+import { fitCurve, getModel, LOG_INTERPOLATION, type FitResult } from './curvefit';
 import { createImage, crop, resize, rowProfile, signalFn } from './image';
 import { naturalSpline } from './spline';
 import type { GrayImage, Lane, Marker } from './types';
@@ -16,6 +16,7 @@ export interface NormalisedLaneData {
   profile: number[];
   positions: number[];
   mw: number[];
+  uncertain?: number[];
 }
 
 export class NormalisationError extends Error {}
@@ -32,6 +33,53 @@ export function markerPositionsFor(marker: Marker, mws: number[]): number[] {
     }
     return marker.refPositions[best];
   });
+}
+
+/** The marker with the migration model chosen for an experiment, if any. */
+export function calibrated(marker: Marker, fitMethod: number | null | undefined): Marker {
+  return fitMethod === null || fitMethod === undefined ? marker : { ...marker, fitMethod };
+}
+
+/** Error of a marker band (%) above which the calibration deserves a warning. */
+export const CALIBRATION_WARNING = 5;
+
+export interface BandError {
+  mw: number;
+  /** Error (%) of the weight given to the band by the model. */
+  own: number;
+  /** The same with a model computed without the band: what to expect between bands. Null for the first and last. */
+  leftOut: number | null;
+}
+
+/** Errors of the molecular weights that the migration model gives to the bands of the marker itself; `leftOut` needs a fit per band. */
+export function calibrationErrors(marker: Marker, leftOut = true): BandError[] {
+  const error = (m: Marker, i: number) =>
+    (100 * (molecularWeight(migrationModel(m), m, marker.refPositions[i]) - marker.mw[i])) / marker.mw[i];
+  const n = marker.mw.length;
+  const own = migrationModel(marker);
+  return marker.mw.map((mw, i) => {
+    const others = { ...marker, mw: marker.mw.filter((_, j) => j !== i), refPositions: marker.refPositions.filter((_, j) => j !== i) };
+    return {
+      mw,
+      own: (100 * (molecularWeight(own, marker, marker.refPositions[i]) - mw)) / mw,
+      leftOut: leftOut && i > 0 && i < n - 1 && n > getModel(marker.fitMethod).nParams ? error(others, i) : null,
+    };
+  });
+}
+
+/**
+ * Whether interpolating between the bands is likely to be better than the model of the marker: its mean error at a
+ * band left out is smaller than that of the model at the bands it was fitted to (which favours the model).
+ */
+export function interpolationHelps(marker: Marker): boolean {
+  const mean = (v: number[]) => v.reduce((s, x) => s + Math.abs(x), 0) / v.length;
+  const leftOut = calibrationErrors(calibrated(marker, LOG_INTERPOLATION)).flatMap((e) => (e.leftOut === null ? [] : [e.leftOut]));
+  return leftOut.length > 0 && !(mean(leftOut) >= mean(calibrationErrors(marker, false).map((e) => e.own)));
+}
+
+/** Whether the model passes through every band, so that its R² says nothing. */
+export function isInterpolation(marker: Pick<Marker, 'fitMethod'>): boolean {
+  return marker.fitMethod === LOG_INTERPOLATION;
 }
 
 export function migrationModel(marker: Marker) {
@@ -88,6 +136,30 @@ export function validateReferences(lanes: Lane[]): Lane[] {
   return refs;
 }
 
+/** How the rows of a lane, resized to the height of the marker's lane, are moved so that its marker bands land in place. */
+function laneWarp(lane: Lane, refs: Lane[], markerPos: number[], height: number): { sf: number; shift: (row: number) => number } {
+  const sf = height / lane.rect.h;
+  const heights = markerBandsAt(lane, refs).map((y) => (y - lane.rect.y) * sf);
+  return {
+    sf,
+    shift: naturalSpline(
+      heights,
+      heights.map((h, i) => markerPos[i] - h),
+    ),
+  };
+}
+
+const markerHeight = (marker: Marker) => Math.max(1, Math.round(marker.refHeight));
+
+/** Molecular weights that the bands of a lane that is not a reference get in the finished analysis. */
+export function bandWeights(lane: Lane, lanes: Lane[], marker: Marker, referenceMw: number[]): number[] {
+  const refs = validateReferences(lanes);
+  if (referenceMw.length !== refs[0].bands.length) throw new NormalisationError('Each reference band needs a molecular weight.');
+  const { sf, shift } = laneWarp(lane, refs, markerPositionsFor(marker, referenceMw), markerHeight(marker));
+  const model = migrationModel(marker);
+  return lane.bands.map((b) => molecularWeight(model, marker, b * sf + shift(b * sf)));
+}
+
 export function normaliseLanes(
   img: GrayImage,
   darkBackground: boolean,
@@ -102,18 +174,13 @@ export function normaliseLanes(
   const markerPos = markerPositionsFor(marker, referenceMw);
   const model = migrationModel(marker);
   const W = Math.max(1, Math.round(marker.refWidth));
-  const H = Math.max(1, Math.round(marker.refHeight));
+  const H = markerHeight(marker);
   const signal = signalFn(darkBackground);
   const bg = darkBackground ? 0 : 255;
 
   return lanes.map((lane) => {
-    const sf = H / lane.rect.h;
     const laneImg = resize(crop(img, lane.rect), W, H);
-    const heights = markerBandsAt(lane, refs).map((y) => (y - lane.rect.y) * sf);
-    const shift = naturalSpline(
-      heights,
-      heights.map((h, i) => markerPos[i] - h),
-    );
+    const { sf, shift } = laneWarp(lane, refs, markerPos, H);
     const target = (row: number) => Math.trunc(row + shift(row));
 
     const warped = createImage(W, H, bg);
@@ -130,6 +197,7 @@ export function normaliseLanes(
     }
 
     const positions = lane.bands.map((b) => b * sf + shift(b * sf));
+    const uncertain = lane.isReference ? [] : lane.bands.flatMap((b, i) => (lane.uncertain?.includes(b) ? [i] : []));
     const mw = lane.isReference ? referenceMw.slice() : positions.map((p) => molecularWeight(model, marker, p));
     return {
       laneId: lane.id,
@@ -137,6 +205,30 @@ export function normaliseLanes(
       profile: rowProfile(warped, { x: 0, y: 0, w: W, h: H }, signal),
       positions,
       mw,
+      ...(uncertain.length ? { uncertain } : {}),
     };
   });
+}
+
+/** Deviation (% of the marker's length) above which the gel's bands probably belong to another marker. */
+export const MARKER_MISMATCH = 6;
+
+/**
+ * Largest distance, in % of the span of the bands, between the bands of a reference lane and those of a marker
+ * placed over them (shifted and stretched). Null when there are too few bands to tell.
+ */
+export function spacingDeviation(marker: number[], gel: number[]): number | null {
+  const n = gel.length;
+  if (n < 5 || marker.length !== n) return null;
+  const mx = marker.reduce((a, b) => a + b, 0) / n;
+  const my = gel.reduce((a, b) => a + b, 0) / n;
+  let sxy = 0;
+  let sxx = 0;
+  for (let i = 0; i < n; i++) {
+    sxy += (marker[i] - mx) * (gel[i] - my);
+    sxx += (marker[i] - mx) ** 2;
+  }
+  const span = Math.max(...gel) - Math.min(...gel);
+  if (sxx === 0 || span === 0) return null;
+  return (100 * Math.max(...marker.map((x, i) => Math.abs(my + (sxy / sxx) * (x - mx) - gel[i])))) / span;
 }

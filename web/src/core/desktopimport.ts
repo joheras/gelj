@@ -24,7 +24,7 @@ export interface DesktopImportContext {
   markers: Marker[];
   labs: Lab[];
   /** Experiments already in GelJ Web, to flag experiments imported before. */
-  experiments: Experiment[];
+  experiments: Pick<Experiment, 'comments'>[];
 }
 
 /**

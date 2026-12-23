@@ -43,6 +43,8 @@ export interface Lane {
   threshold: number;
   /** Band positions, in pixels from the top of the lane rectangle. Sorted ascending. */
   bands: number[];
+  /** Positions (among `bands`) of the bands marked as doubtful, which comparisons leave out; absent = none. */
+  uncertain?: number[];
   meta: LaneMeta;
   /** Values of the experiment's user-defined fields (`Experiment.laneFields`), by field name; absent = none. */
   extra?: Record<string, string>;
@@ -77,6 +79,8 @@ export interface NormalisedLane {
   positions: number[];
   /** Molecular weight of each band. */
   mw: number[];
+  /** Indices of the doubtful bands; absent = none. */
+  uncertain?: number[];
 }
 
 /** Laboratory where a gel was run (as in GelJ, where each user belonged to a lab). */
@@ -132,7 +136,15 @@ export interface Experiment {
   bandTable?: BandTableSource;
   /** User-defined lane fields (extra columns of the lane details table), in display order; absent = none. */
   laneFields?: string[];
+  /** Migration model used for the molecular weights instead of the one stored in the marker; absent = the marker's. */
+  fitMethod?: FitMethod;
 }
+
+/** A normalised lane without its image. */
+export type NormalisedInfo = Omit<NormalisedLane, 'image'>;
+
+/** An experiment without its images: what lists, searches and comparisons use. The images are read when they are shown. */
+export type ExperimentInfo = Omit<Experiment, 'originalImage' | 'image' | 'normalised'> & { normalised: NormalisedInfo[] };
 
 /** Provenance of an experiment imported from a band table (GelCompar II / BioNumerics, spreadsheets…). */
 export interface BandTableSource {
@@ -153,6 +165,12 @@ export type SimilarityMethod =
   | 'Euclidean distance'
   | 'Manhattan distance';
 
+/**
+ * Meaning of the band tolerance: % of the molecular-weight range of the compared lanes (GelJ), % of the weight of
+ * each band, or % of the length of the normalised lane.
+ */
+export type ToleranceMode = 'range' | 'relative' | 'position';
+
 export type Linkage = 'UPGMA' | 'UPGMC' | 'Single linkage' | 'Complete linkage' | 'Mean linkage' | 'Ward';
 
 export type OutputMode = 'dendrogram+images+bands' | 'dendrogram+images' | 'dendrogram+bands' | 'dendrogram';
@@ -165,8 +183,12 @@ export interface Comparison {
   laneRefs: string[];
   similarity: SimilarityMethod;
   linkage: Linkage;
-  /** Tolerance as a percentage of the molecular-weight range. */
+  /** Band tolerance, in % (see `toleranceMode`). */
   tolerance: number;
+  /** Absent = 'range', the only one that existed before. */
+  toleranceMode?: ToleranceMode;
+  /** The similarities are computed from the band classes instead of from each pair of lanes; absent = false. */
+  bandClasses?: boolean;
   /** Optimisation: maximum shift between two lanes, in the units of the tolerance; absent = 0. */
   optimisation?: number;
   output: OutputMode;
@@ -175,6 +197,10 @@ export interface Comparison {
   comments: string;
   /** Dendrogram cut-off defining clusters (% similarity, or distance for distance measures); absent or null = none. */
   cutoff?: number | null;
+  /** Fields drawn as colour strips next to the dendrogram; absent = none. */
+  strips?: Comparison['fields'];
+  /** Field with the same value in all the lanes of an isolate (replicates); absent = each lane is an isolate. */
+  isolateField?: Comparison['fields'][number];
   /** Dendrogram colours (base and cluster colours); absent = default palette. */
   colours?: DendroColours;
 }

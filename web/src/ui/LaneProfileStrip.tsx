@@ -19,6 +19,8 @@ interface Props {
   name: string;
   rect: Rect;
   bands: number[];
+  /** Positions of the doubtful bands. */
+  uncertain?: number[];
   profile: number[];
   /** Profile peaks (positions in the lane), the snapping targets. */
   peaks: number[];
@@ -159,6 +161,7 @@ export function LaneProfileStrip(p: Props) {
             stroke={sel.has(i) ? 'var(--accent)' : colour}
             strokeWidth={sel.has(i) ? 3 : 1.5}
             opacity={sel.has(i) ? 1 : 0.85}
+            strokeDasharray={p.uncertain?.includes(b) ? '8 5' : undefined}
           />
         ))}
         <path d={path} fill="none" className="profile-strip-curve" />

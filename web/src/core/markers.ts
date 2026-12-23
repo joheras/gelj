@@ -1,4 +1,5 @@
 // Molecular-weight markers shipped with GelJ (standardfiles/*.marker + standardfiles/info).
+import { guessComma, parseNumberList } from './bandtable';
 import type { Marker } from './types';
 
 export const BUILTIN_MARKERS: Marker[] = [
@@ -43,3 +44,13 @@ export const BUILTIN_MARKERS: Marker[] = [
     builtin: true,
   },
 ];
+
+/** Reads the weights of the `n` bands of a marker from a pasted list, largest first; a text tells why it cannot be used. */
+export function parseWeights(text: string, n: number): number[] | string {
+  const mw = parseNumberList(text, guessComma([text]).style);
+  if (mw.length === 0) return 'Paste the weights of the bands.';
+  if (mw.some((v) => !(v > 0))) return 'The list has something that is not a positive number.';
+  if (mw.length !== n) return `The list has ${mw.length} weights and the marker lanes have ${n} bands. Leave out the bands that are not seen in the gel, or correct the bands in step 3.2.`;
+  if (mw.some((v, i) => i > 0 && v >= mw[i - 1])) return 'The weights must go from the largest to the smallest, all in the same unit.';
+  return mw;
+}

@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { bestPoint, gridValues, type ScanCriterion, type ScanOptions, type ScanPoint } from '../core/optimise';
 import type { ComparableLane } from '../core/similarity';
-import type { Linkage, SimilarityMethod } from '../core/types';
+import { TOLERANCE_MODES } from '../core/tolerance';
+import type { Linkage, SimilarityMethod, ToleranceMode } from '../core/types';
+import { Dialog } from './Dialog';
 import type { ScanMessage, ScanRequest } from './optimise.worker';
 
 export interface GroupOption {
@@ -35,6 +37,8 @@ function Range({ label, value, onChange }: { label: string; value: [number, numb
 
 export function OptimisePanel({
   lanes,
+  mode,
+  classes,
   method,
   linkage,
   cutoff: initialCutoff,
@@ -42,7 +46,11 @@ export function OptimisePanel({
   onApply,
   onClose,
 }: {
+  /** Lanes prepared for `mode`. */
   lanes: ComparableLane[];
+  mode: ToleranceMode;
+  /** Similarities computed from the band classes (without optimisation). */
+  classes: boolean;
   method: SimilarityMethod;
   linkage: Linkage;
   cutoff: number;
@@ -64,7 +72,8 @@ export function OptimisePanel({
   useEffect(() => () => worker.current?.terminate(), []);
 
   const tolerances = gridValues(tol[0], tol[1], tol[2], 60);
-  const optimisations = gridValues(opt[0], opt[1], opt[2], 20);
+  const optimisations = classes ? [0] : gridValues(opt[0], opt[1], opt[2], 20);
+  const { unit } = TOLERANCE_MODES.find((m) => m.id === mode)!;
   const size = tolerances.length * optimisations.length;
   const group = groupOptions.find((g) => g.key === groupKey);
   const known = group ? group.values.filter((v) => v.trim()).length : 0;
@@ -85,7 +94,7 @@ export function OptimisePanel({
       setError(`The grid has ${size} settings; use larger steps (at most ${MAX_POINTS}).`);
       return;
     }
-    const options: ScanOptions = { method, linkage, tolerances, optimisations, cutoff, groups: group?.values };
+    const options: ScanOptions = { method, linkage, mode, classes, tolerances, optimisations, cutoff, groups: group?.values };
     const w = new Worker(new URL('./optimise.worker.ts', import.meta.url), { type: 'module' });
     worker.current = w;
     setProgress(0);
@@ -105,7 +114,7 @@ export function OptimisePanel({
       setError(e.message || 'The analysis failed.');
       cancel();
     };
-    w.postMessage({ lanes: lanes.map((l) => ({ mw: l.mw, profile: [] })), options } satisfies ScanRequest);
+    w.postMessage({ lanes: lanes, options } satisfies ScanRequest);
   };
 
   const best = bestPoint(points, effective);
@@ -114,101 +123,100 @@ export function OptimisePanel({
   const hasAri = points.some((p) => p.ari !== null);
 
   return (
-    <div className="modal-backdrop" onClick={(e) => e.target === e.currentTarget && !running && onClose()}>
-      <div className="modal" role="dialog" aria-label="Optimise tolerance" style={{ maxWidth: 780, maxHeight: '92vh', overflow: 'auto' }}>
-        <h3>Optimise tolerance</h3>
-        <p className="small muted" style={{ margin: 0 }}>
-          Builds the {method} / {linkage} dendrogram of the {lanes.length} selected lanes for every position tolerance and optimisation
-          (maximum shift between two whole lanes), both in % of the molecular-weight range, and scores each setting.
-        </p>
-        <Range label="Tolerance" value={tol} onChange={setTol} />
-        <Range label="Optimisation" value={opt} onChange={setOpt} />
-        <div className="row small">
-          <span style={{ width: 92 }}>Known groups</span>
-          <select value={groupKey} onChange={(e) => setGroupKey(e.target.value)}>
-            <option value="">None (cophenetic correlation only)</option>
-            {groupOptions.map((g) => (
-              <option key={g.key} value={g.key}>
-                {g.label}
-              </option>
-            ))}
-          </select>
-          {group && (
-            <>
-              <span>clusters at</span>
-              <input type="number" aria-label="Cut-off for the clusters" min={0} max={100} step={1} value={cutoff} style={{ width: 58 }} onChange={(e) => setCutoff(Math.min(100, Math.max(0, Number(e.target.value))))} />
-              <span>%</span>
-            </>
-          )}
-        </div>
+    <Dialog title="Optimise tolerance" onClose={onClose} busy={running} style={{ maxWidth: 780 }}>
+      <p className="small muted" style={{ margin: 0 }}>
+        Builds the {method} / {linkage} dendrogram of the {lanes.length} selected lanes for every tolerance
+        {classes ? ' (similarities from the band classes)' : ' and optimisation (maximum shift between two whole lanes)'}, in % {unit}, and
+        scores each setting.
+      </p>
+      <Range label="Tolerance" value={tol} onChange={setTol} />
+      {!classes && <Range label="Optimisation" value={opt} onChange={setOpt} />}
+      <div className="row small">
+        <span style={{ width: 92 }}>Known groups</span>
+        <select aria-label="Known groups" value={groupKey} onChange={(e) => setGroupKey(e.target.value)}>
+          <option value="">None (cophenetic correlation only)</option>
+          {groupOptions.map((g) => (
+            <option key={g.key} value={g.key}>
+              {g.label}
+            </option>
+          ))}
+        </select>
         {group && (
-          <div className="row small">
-            <span style={{ width: 92 }}>Best by</span>
-            <label className="check">
-              <input type="radio" name="criterion" checked={criterion === 'ari'} onChange={() => setCriterion('ari')} />
-              agreement with the {group.label} groups (adjusted Rand index)
-            </label>
-            <label className="check">
-              <input type="radio" name="criterion" checked={criterion === 'cophenetic'} onChange={() => setCriterion('cophenetic')} />
-              cophenetic correlation
-            </label>
-            {known < 2 && <span className="muted">fewer than two selected lanes have a value for {group.label}</span>}
-          </div>
-        )}
-        {error && <div className="alert error small">{error}</div>}
-        <div className="row small">
-          {running ? (
-            <>
-              <button onClick={cancel}>Cancel</button>
-              <span className="muted">
-                {Math.round((progress ?? 0) * 100)}% of {size} settings
-              </span>
-            </>
-          ) : (
-            <button className="primary" onClick={start} disabled={size === 0}>
-              {points.length ? 'Run again' : 'Run'} ({size} settings)
-            </button>
-          )}
-          <span className="spacer" />
-          <button onClick={onClose} disabled={running}>
-            Close
-          </button>
-        </div>
-        {points.length > 0 && (
           <>
-            {optimisations.length > 1 && (
-              <Heatmap points={points} tolerances={tolerances} optimisations={optimisations} criterion={effective} best={best} selected={selected} onSelect={setChosen} />
-            )}
-            <ScoreChart
-              points={points.filter((p) => p.optimisation === (selected?.optimisation ?? optimisations[0]))}
-              tolerances={tolerances}
-              showAri={hasAri}
-              selected={selected}
-              onSelect={setChosen}
-            />
-            {selected && (
-              <div className="row small">
-                <span>
-                  {chosen && chosen !== best ? 'Selected' : 'Best'}: tolerance <b>{selected.tolerance}%</b>, optimisation <b>{selected.optimisation}%</b> ·
-                  cophenetic {selected.cophenetic?.toFixed(3) ?? '—'}
-                  {selected.ari !== null && ` · adjusted Rand ${selected.ari.toFixed(3)}`}
-                  {selected.clusters !== null && group && ` · ${selected.clusters} clusters at ${cutoff}%`}
-                </span>
-                <span className="spacer" />
-                {chosen && chosen !== best && (
-                  <button className="link" onClick={() => setChosen(null)}>
-                    Back to best
-                  </button>
-                )}
-                <button className="primary" disabled={running} onClick={() => onApply(selected.tolerance, selected.optimisation)}>
-                  Apply and compare
-                </button>
-              </div>
-            )}
+            <span>clusters at</span>
+            <input type="number" aria-label="Cut-off for the clusters" min={0} max={100} step={1} value={cutoff} style={{ width: 58 }} onChange={(e) => setCutoff(Math.min(100, Math.max(0, Number(e.target.value))))} />
+            <span>%</span>
           </>
         )}
       </div>
-    </div>
+      {group && (
+        <div className="row small">
+          <span style={{ width: 92 }}>Best by</span>
+          <label className="check">
+            <input type="radio" name="criterion" checked={criterion === 'ari'} onChange={() => setCriterion('ari')} />
+            agreement with the {group.label} groups (adjusted Rand index)
+          </label>
+          <label className="check">
+            <input type="radio" name="criterion" checked={criterion === 'cophenetic'} onChange={() => setCriterion('cophenetic')} />
+            cophenetic correlation
+          </label>
+          {known < 2 && <span className="muted">fewer than two selected lanes have a value for {group.label}</span>}
+        </div>
+      )}
+      {error && <div className="alert error small">{error}</div>}
+      <div className="row small">
+        {running ? (
+          <>
+            <button onClick={cancel}>Cancel</button>
+            <span className="muted">
+              {Math.round((progress ?? 0) * 100)}% of {size} settings
+            </span>
+          </>
+        ) : (
+          <button className="primary" onClick={start} disabled={size === 0}>
+            {points.length ? 'Run again' : 'Run'} ({size} settings)
+          </button>
+        )}
+        <span className="spacer" />
+        <button onClick={onClose} disabled={running}>
+          Close
+        </button>
+      </div>
+      {points.length > 0 && (
+        <>
+          {optimisations.length > 1 && (
+            <Heatmap points={points} tolerances={tolerances} optimisations={optimisations} criterion={effective} best={best} selected={selected} onSelect={setChosen} />
+          )}
+          <ScoreChart
+            points={points.filter((p) => p.optimisation === (selected?.optimisation ?? optimisations[0]))}
+            tolerances={tolerances}
+            unit={unit}
+            showAri={hasAri}
+            selected={selected}
+            onSelect={setChosen}
+          />
+          {selected && (
+            <div className="row small">
+              <span>
+                {chosen && chosen !== best ? 'Selected' : 'Best'}: tolerance <b>{selected.tolerance}%</b>, optimisation <b>{selected.optimisation}%</b> ·
+                cophenetic {selected.cophenetic?.toFixed(3) ?? '—'}
+                {selected.ari !== null && ` · adjusted Rand ${selected.ari.toFixed(3)}`}
+                {selected.clusters !== null && group && ` · ${selected.clusters} clusters at ${cutoff}%`}
+              </span>
+              <span className="spacer" />
+              {chosen && chosen !== best && (
+                <button className="link" onClick={() => setChosen(null)}>
+                  Back to best
+                </button>
+              )}
+              <button className="primary" disabled={running} onClick={() => onApply(selected.tolerance, selected.optimisation)}>
+                Apply and compare
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </Dialog>
   );
 }
 
@@ -304,12 +312,14 @@ function Heatmap({
 function ScoreChart({
   points,
   tolerances,
+  unit,
   showAri,
   selected,
   onSelect,
 }: {
   points: ScanPoint[];
   tolerances: number[];
+  unit: string;
   showAri: boolean;
   selected: ScanPoint | null;
   onSelect: (p: ScanPoint) => void;
@@ -381,7 +391,7 @@ function ScoreChart({
           </text>
         ))}
         <text x={(W + L - R) / 2} y={H - 4} fontSize={11} textAnchor="middle" fill="currentColor" opacity={0.75}>
-          Tolerance (% of the molecular-weight range)
+          Tolerance (% {unit})
         </text>
         {hp && <line x1={x(hp.tolerance)} x2={x(hp.tolerance)} y1={T} y2={H - B} stroke="currentColor" opacity={0.35} strokeDasharray="3 3" />}
         <path d={path('cophenetic')} fill="none" stroke={COPH_COLOUR} strokeWidth={2} />

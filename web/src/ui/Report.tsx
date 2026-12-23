@@ -1,9 +1,10 @@
 // Printable analysis reports: a dedicated print view (A4 or Letter) opened over the app and printed
 // with window.print(), so that the browser's print dialog can also save it as PDF.
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { formatDateTime } from '../core/report';
-import { BUILD } from './buildInfo';
+import { ARTICLE, BUILD } from './buildInfo';
+import { currentEntry, pushEntry } from './route';
 import type { Checksum, ReportImage } from './useChecksums';
 
 type Paper = 'A4' | 'Letter';
@@ -38,8 +39,22 @@ interface ShellProps {
  * Full-page print view. On screen it shows the report as a sheet of paper with a toolbar; when printed only
  * the report is output, with a running header and footer on every page.
  */
-export function ReportShell({ kind, title, generated, ready, note, onClose, children }: ShellProps) {
+export function ReportShell({ kind, title, generated, ready, note, onClose: closed, children }: ShellProps) {
   const [paper, setPaper] = useState<Paper>(storedPaper);
+  const onClosed = useRef(closed);
+  useEffect(() => {
+    onClosed.current = closed;
+  });
+
+  // The report has its own entry in the browser's history, so that Back closes it and stays on the page below.
+  useEffect(() => {
+    if (currentEntry()?.layer !== 'report') pushEntry(window.location.hash, { layer: 'report' });
+    const onPop = () => {
+      if (currentEntry()?.layer !== 'report') onClosed.current();
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   useEffect(() => {
     const previousTitle = document.title;
@@ -48,7 +63,7 @@ export function ReportShell({ kind, title, generated, ready, note, onClose, chil
     document.body.classList.add('report-open');
     window.scrollTo(0, 0);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') window.history.back();
     };
     window.addEventListener('keydown', onKey);
     return () => {
@@ -56,7 +71,7 @@ export function ReportShell({ kind, title, generated, ready, note, onClose, chil
       document.body.classList.remove('report-open');
       window.removeEventListener('keydown', onKey);
     };
-  }, [kind, title, onClose]);
+  }, [kind, title]);
 
   const choosePaper = (p: Paper) => {
     setPaper(p);
@@ -74,7 +89,7 @@ export function ReportShell({ kind, title, generated, ready, note, onClose, chil
       <style>{`@page { size: ${paper === 'A4' ? 'A4' : 'letter'} portrait; margin: 14mm 13mm 15mm;
   @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 7.5pt system-ui, sans-serif; color: #444; } }`}</style>
       <div className="report-toolbar">
-        <button onClick={onClose}>‹ Back</button>
+        <button onClick={() => window.history.back()}>‹ Back</button>
         <strong>{kind}</strong>
         <span className="spacer" />
         {note && <span className="small muted">{note}</span>}
@@ -145,7 +160,7 @@ function SoftwareSection({ generated }: { generated: Date }) {
           ['Source code', BUILD.source],
           [
             'Reference',
-            'Heras J, Domínguez C, Mata E, Pascual V, Lozano C, Torres C, Zarazaga M. GelJ – a tool for analyzing DNA fingerprint gel images. BMC Bioinformatics 16:270 (2015).',
+            `${ARTICLE.text} ${ARTICLE.doi}`,
           ],
         ]}
       />

@@ -2,6 +2,7 @@ import { forwardRef } from 'react';
 import type { ClusterNode } from '../core/cluster';
 import { leafOrder } from '../core/cluster';
 import type { OutputMode } from '../core/types';
+import type { MetaStrip } from '../core/metastrips';
 import { clusterColour, DEFAULT_COLOURS, type DendroColours } from '../core/palette';
 
 export interface DendroLeaf {
@@ -11,6 +12,8 @@ export interface DendroLeaf {
   image?: string;
   /** Band positions as fractions of the lane length. */
   positions: number[];
+  /** Indices of the doubtful bands, drawn dashed. */
+  uncertain?: number[];
 }
 
 /** Clusters defined by a cut-off line. */
@@ -38,7 +41,13 @@ interface Props {
   support?: Map<ClusterNode, number> | null;
   /** Colours of the branches, bands, labels and clusters (defaults when absent). */
   colours?: DendroColours;
+  /** Colour strips of metadata, next to the tree, with their legend below. */
+  strips?: MetaStrip[];
 }
+
+const STRIP_W = 14;
+const STRIP_STEP = 18;
+const shorten = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 const FONT = 'system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif';
 
@@ -47,13 +56,16 @@ function textWidth(s: string, size = 12) {
 }
 
 export const Dendrogram = forwardRef<SVGSVGElement, Props>(function Dendrogram(
-  { tree, leaves, headers, coefficient, output, title, showValues, cut, support, colours = DEFAULT_COLOURS },
+  { tree, leaves, headers, coefficient, output, title, showValues, cut, support, colours = DEFAULT_COLOURS, strips = [] },
   ref,
 ) {
   const withImages = output === 'dendrogram+images+bands' || output === 'dendrogram+images';
   const withBands = output === 'dendrogram+images+bands' || output === 'dendrogram+bands';
   const rowH = withImages ? 30 : 22;
-  const top = cut || support ? 98 : 84;
+  // The names of the strips are written at 45°, above them.
+  const stripNames = strips.map((s) => shorten(s.header, 24));
+  const rise = Math.max(0, ...stripNames.map((s) => textWidth(s, 11) * 0.71));
+  const top = Math.max(cut || support ? 98 : 84, strips.length ? 56 + rise : 0);
   const left = 16;
   const treeW = 300;
   const stripW = 220;
@@ -123,6 +135,8 @@ export const Dendrogram = forwardRef<SVGSVGElement, Props>(function Dendrogram(
   }
 
   let x = left + treeW + gap;
+  const stripX = x;
+  if (strips.length) x += strips.length * STRIP_STEP + gap;
   const imgX = withImages ? x : -1;
   if (withImages) x += stripW + gap;
   const bandX = withBands ? x : -1;
@@ -135,8 +149,27 @@ export const Dendrogram = forwardRef<SVGSVGElement, Props>(function Dendrogram(
     const w = Math.min(220, Math.max(textWidth(h, 11), ...leaves.map((l) => textWidth(l.labels[c] ?? ''))));
     x += w + gap;
   });
-  const width = Math.max(x + 8, textWidth(title, 14) + 40);
-  const height = top + n * rowH + 16;
+  const width = Math.max(x + 8, textWidth(title, 14) + 40, strips.length ? stripX + strips.length * STRIP_STEP + rise + 16 : 0);
+  // Legend of the strips, in lines as wide as the drawing.
+  const legend: { x: number; y: number; text: string; colour?: string | null }[] = [];
+  let ly = top + n * rowH + 24;
+  strips.forEach((s, k) => {
+    let lx = left;
+    const put = (text: string, colour?: string | null) => {
+      const w = textWidth(text, 11) + (colour === undefined ? 10 : 28);
+      if (lx > left && lx + w > width - 8) {
+        lx = left + 12;
+        ly += 17;
+      }
+      legend.push({ x: lx, y: ly, text, colour });
+      lx += w;
+    };
+    if (k > 0) ly += 20;
+    put(`${shorten(s.header, 60)}:`);
+    for (const l of s.legend) put(`${shorten(l.label, 40)} (${l.count})`, l.colour);
+    if (s.empty) put(`no value (${s.empty})`, null);
+  });
+  const height = strips.length ? ly + 14 : top + n * rowH + 16;
 
   return (
     <svg
@@ -211,6 +244,41 @@ export const Dendrogram = forwardRef<SVGSVGElement, Props>(function Dendrogram(
               {Math.round(v.s!)}
             </text>
           ))}
+      {strips.map((s, k) => (
+        <g key={k}>
+          <text
+            transform={`translate(${stripX + k * STRIP_STEP + STRIP_W / 2 + 4},${top - 6}) rotate(-45)`}
+            fontSize={11}
+            fontWeight={600}
+            fill="#444"
+          >
+            {stripNames[k]}
+          </text>
+          {order.map((leaf, i) => {
+            const c = s.colours[leaf];
+            return (
+              <rect
+                key={leaf}
+                x={stripX + k * STRIP_STEP}
+                y={top + i * rowH + (c ? 0 : 0.5)}
+                width={STRIP_W}
+                height={rowH - (c ? 0 : 1)}
+                fill={c ?? '#ffffff'}
+                stroke={c ? 'none' : '#d0d5dd'}
+                strokeWidth={0.5}
+              />
+            );
+          })}
+        </g>
+      ))}
+      {legend.map((l, i) => (
+        <g key={i}>
+          {l.colour !== undefined && <rect x={l.x} y={l.y - 9} width={11} height={11} fill={l.colour ?? '#ffffff'} stroke={l.colour ? 'none' : '#98a2b3'} strokeWidth={0.7} />}
+          <text x={l.colour === undefined ? l.x : l.x + 15} y={l.y} fontSize={11} fontWeight={l.colour === undefined ? 600 : 400} fill="#333">
+            {l.text}
+          </text>
+        </g>
+      ))}
       {/* headers */}
       <g fontSize={11} fontWeight={600} fill="#444">
         {withImages && (
@@ -254,6 +322,7 @@ export const Dendrogram = forwardRef<SVGSVGElement, Props>(function Dendrogram(
                     y2={y + rowH - 4}
                     stroke={colours.bands}
                     strokeWidth={1.6}
+                    strokeDasharray={l.uncertain?.includes(k) ? '3 2.5' : undefined}
                   />
                 ))}
               </g>

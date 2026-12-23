@@ -1,7 +1,11 @@
 // Identification against a reference library: ranks library lanes by their similarity to a query lane
 // (as GelJ desktop's similarity search, BioNumerics identification or CLIQS reference libraries).
-import { isCoefficient, laneDistance, mwTolerance, type ComparableLane } from './similarity';
-import type { SimilarityMethod } from './types';
+import { csvCell } from './csv';
+import { firmBands, isCoefficient, laneDistance, pairBands, type BandPairing, type ComparableLane } from './similarity';
+import { absoluteTolerance } from './tolerance';
+import type { SimilarityMethod, ToleranceMode } from './types';
+
+export { pairBands, type BandPairing };
 
 /** A lane of a complete experiment kept in the reference library under a type name. */
 export interface LibraryEntry {
@@ -15,8 +19,10 @@ export interface LibraryEntry {
 
 export interface IdentifySettings {
   similarity: SimilarityMethod;
-  /** Band tolerance, as a percentage of the molecular-weight range of the query and the library. */
+  /** Band tolerance, in % (see `toleranceMode`). */
   tolerance: number;
+  /** Meaning of the tolerance (the lanes must be prepared for it, see `comparable`); absent = 'range'. */
+  toleranceMode?: ToleranceMode;
   /** Minimum similarity (%) for coefficients, maximum distance otherwise; null = no cut-off. */
   cutoff: number | null;
 }
@@ -25,15 +31,6 @@ export interface Reference<T> {
   item: T;
   type: string;
   lane: ComparableLane;
-}
-
-export interface BandPairing {
-  /** Pairs of indices (query band, reference band) matched within the tolerance. */
-  pairs: [number, number][];
-  /** Indices of the query bands without a match. */
-  queryOnly: number[];
-  /** Indices of the reference bands without a match. */
-  refOnly: number[];
 }
 
 export interface Hit<T> extends Reference<T> {
@@ -48,39 +45,9 @@ export interface Hit<T> extends Reference<T> {
 export interface Identification<T> {
   /** Library entries sorted from the closest to the farthest. */
   hits: Hit<T>[];
-  /** Absolute band tolerance (molecular-weight units) used. */
+  /** Absolute band tolerance used, in the units of the coordinate matched. */
   tolerance: number;
   coefficient: boolean;
-}
-
-/**
- * One-to-one pairing of the bands of two lanes whose molecular weights differ by at most `tolerance`.
- * Same sorted scan as `commonBands`, so the number of pairs is the count the band-based coefficients use.
- */
-export function pairBands(a: number[], b: number[], tolerance: number): BandPairing {
-  const ia = a.map((_, i) => i).filter((i) => Number.isFinite(a[i])).sort((x, y) => a[x] - a[y]);
-  const ib = b.map((_, i) => i).filter((i) => Number.isFinite(b[i])).sort((x, y) => b[x] - b[y]);
-  const pairs: [number, number][] = [];
-  const usedA = new Set<number>();
-  const usedB = new Set<number>();
-  for (let i = 0, j = 0; i < ia.length && j < ib.length; ) {
-    const va = a[ia[i]];
-    const vb = b[ib[j]];
-    if (Math.abs(va - vb) <= tolerance) {
-      pairs.push([ia[i], ib[j]]);
-      usedA.add(ia[i]);
-      usedB.add(ib[j]);
-      i++;
-      j++;
-    } else if (va < vb) i++;
-    else j++;
-  }
-  pairs.sort((p, q) => p[0] - q[0]);
-  return {
-    pairs,
-    queryOnly: a.map((_, i) => i).filter((i) => !usedA.has(i)),
-    refOnly: b.map((_, i) => i).filter((i) => !usedB.has(i)),
-  };
 }
 
 function passesCutoff(distance: number, coefficient: boolean, cutoff: number | null): boolean {
@@ -96,14 +63,14 @@ function passesCutoff(distance: number, coefficient: boolean, cutoff: number | n
  */
 export function identify<T>(query: ComparableLane, refs: Reference<T>[], settings: IdentifySettings): Identification<T> {
   const coefficient = isCoefficient(settings.similarity);
-  const tolerance = mwTolerance([query, ...refs.map((r) => r.lane)], settings.tolerance);
+  const tolerance = absoluteTolerance(settings.toleranceMode ?? 'range', [query, ...refs.map((r) => r.lane)], settings.tolerance);
   const hits = refs.map((r) => {
     const distance = laneDistance(settings.similarity, query, r.lane, tolerance);
     return {
       ...r,
       distance,
       similarity: coefficient ? 100 * (1 - distance) : null,
-      bands: pairBands(query.mw, r.lane.mw, tolerance),
+      bands: pairBands(query.match ?? query.mw, r.lane.match ?? r.lane.mw, tolerance, query.uncertain, r.lane.uncertain),
       passes: passesCutoff(distance, coefficient, settings.cutoff),
     };
   });
@@ -138,7 +105,7 @@ export function formatScore(h: Pick<Hit<unknown>, 'distance' | 'similarity'>): s
   return h.similarity !== null ? `${h.similarity.toFixed(1)}%` : h.distance.toPrecision(3);
 }
 
-const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
+const q = csvCell;
 const mw = (v: number) => (Number.isFinite(v) ? String(Number(v.toPrecision(4))) : '');
 
 export interface IdentifiedLane<T> {
@@ -169,8 +136,8 @@ export function hitsCsv<T>(queries: IdentifiedLane<T>[], refName: (item: T) => s
           h.distance.toPrecision(6),
           h.passes ? 'yes' : 'no',
           h.bands.pairs.length,
-          query.lane.mw.length,
-          h.lane.mw.length,
+          firmBands(query.lane),
+          firmBands(h.lane),
           q(h.bands.queryOnly.map((i) => mw(query.lane.mw[i])).join(' ')),
           q(h.bands.refOnly.map((i) => mw(h.lane.mw[i])).join(' ')),
         ].join(','),

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { readDesktopArchive, type DesktopSource } from '../core/desktop';
 import { planDesktopImport, selectFromPlan, type DesktopImportDeps, type DesktopImportPlan, type ImportMode, type PlannedExperiment } from '../core/desktopimport';
-import type { Experiment, Lab, Marker } from '../core/types';
+import type { ExperimentInfo, Lab, Marker } from '../core/types';
 import { readZip, type ArchiveFile } from '../core/zip';
 import { saveComparison, saveExperiment, saveLab, saveMarker } from '../storage/db';
 import { decodeTiff, grayToPng } from './imageio';
@@ -27,7 +27,7 @@ const MODE_LABEL: Record<ImportMode, [string, string]> = {
 interface Props {
   markers: Marker[];
   labs: Lab[];
-  experiments: Experiment[];
+  experiments: ExperimentInfo[];
   onDone: (msg: string) => void;
   onCancel: () => void;
 }

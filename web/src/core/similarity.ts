@@ -7,6 +7,85 @@ export interface ComparableLane {
   mw: number[];
   /** Normalised intensity profile. */
   profile: number[];
+  /** Coordinate on which the bands are matched, in the order of `mw` (see tolerance.ts); absent = the molecular weights. */
+  match?: number[];
+  /** Indices of the doubtful bands. They are missing data: see `pairBands`. */
+  uncertain?: number[];
+}
+
+/** Bands of a lane that count in comparisons. */
+export function firmBands(lane: Pick<ComparableLane, 'mw' | 'uncertain'>): number {
+  return lane.mw.length - (lane.uncertain?.length ?? 0);
+}
+
+export interface BandPairing {
+  /** Pairs of indices (band of a, band of b) matched within the tolerance. */
+  pairs: [number, number][];
+  /** Indices of the bands of a without a match. */
+  queryOnly: number[];
+  /** Indices of the bands of b without a match. */
+  refOnly: number[];
+}
+
+/**
+ * One-to-one pairing of the bands of two lanes whose weights differ by at most `tolerance`. Same sorted scan as
+ * `commonBands`, so the number of pairs is the count the band-based coefficients use.
+ * Doubtful bands (`ua`, `ub`) are neither matched nor unmatched, and a firm band whose only partner is a doubtful band
+ * of the other lane is not a difference either: it is left out too.
+ */
+export function pairBands(a: number[], b: number[], tolerance: number, ua: number[] = [], ub: number[] = []): BandPairing {
+  const doubtA = new Set(ua);
+  const doubtB = new Set(ub);
+  const scan = (xs: number[], ys: number[]): [number, number][] => {
+    const ia = xs.filter((i) => Number.isFinite(a[i])).sort((x, y) => a[x] - a[y]);
+    const ib = ys.filter((i) => Number.isFinite(b[i])).sort((x, y) => b[x] - b[y]);
+    const pairs: [number, number][] = [];
+    for (let i = 0, j = 0; i < ia.length && j < ib.length; ) {
+      const va = a[ia[i]];
+      const vb = b[ib[j]];
+      if (Math.abs(va - vb) <= tolerance) pairs.push([ia[i++], ib[j++]]);
+      else if (va < vb) i++;
+      else j++;
+    }
+    return pairs;
+  };
+  const firmA = a.map((_, i) => i).filter((i) => !doubtA.has(i));
+  const firmB = b.map((_, i) => i).filter((i) => !doubtB.has(i));
+  const pairs = scan(firmA, firmB).sort((p, q) => p[0] - q[0]);
+  const usedA = new Set(pairs.map(([i]) => i));
+  const usedB = new Set(pairs.map(([, j]) => j));
+  let queryOnly = firmA.filter((i) => !usedA.has(i));
+  let refOnly = firmB.filter((j) => !usedB.has(j));
+  if (ub.length) {
+    const skip = new Set(scan(queryOnly, ub).map(([i]) => i));
+    queryOnly = queryOnly.filter((i) => !skip.has(i));
+  }
+  if (ua.length) {
+    const skip = new Set(scan(ua, refOnly).map(([, j]) => j));
+    refOnly = refOnly.filter((j) => !skip.has(j));
+  }
+  return { pairs, queryOnly, refOnly };
+}
+
+/** Distance of a band-based coefficient when a lane has doubtful bands: the smallest over the shifts allowed. */
+function doubtfulDistance(method: SimilarityMethod, l1: ComparableLane, l2: ComparableLane, tolerance: number, optimisation: number): number {
+  const a = l1.match ?? l1.mw;
+  const b = l2.match ?? l2.mw;
+  const shifts = new Set([0]);
+  if (optimisation > 0) {
+    // As in shiftedCommon: the matches only change where the shift brings two bands exactly `tolerance` apart.
+    for (const s of [-optimisation, optimisation, ...a.flatMap((x) => b.flatMap((y) => [x - y - tolerance, x - y + tolerance]))])
+      if (Math.abs(s) <= optimisation) shifts.add(s);
+  }
+  let best = 1;
+  for (const s of shifts) {
+    const slack = s === 0 ? 0 : 1e-9 * (tolerance + Math.abs(s));
+    const p = pairBands(a, s === 0 ? b : b.map((v) => v + s), tolerance + slack, l1.uncertain, l2.uncertain);
+    const c = p.pairs.length;
+    // Nothing firm left to compare is no evidence of similarity.
+    if (c > 0) best = Math.min(best, bandDistance(method, c + p.queryOnly.length, c + p.refOnly.length, c));
+  }
+  return best;
 }
 
 export const SIMILARITY_METHODS: SimilarityMethod[] = [
@@ -180,9 +259,10 @@ export function laneDistance(
   if (isBandBased(method)) {
     const b1 = l1.mw.length;
     const b2 = l2.mw.length;
-    if (b1 === 0 && b2 === 0) return 0;
+    // Without bands there is no evidence of similarity, not even between two empty lanes.
     if (b1 === 0 || b2 === 0) return 1;
-    return bandDistance(method, b1, b2, commonBands(l1.mw, l2.mw, tolerance, optimisation));
+    if (l1.uncertain?.length || l2.uncertain?.length) return doubtfulDistance(method, l1, l2, tolerance, optimisation);
+    return bandDistance(method, b1, b2, commonBands(l1.match ?? l1.mw, l2.match ?? l2.mw, tolerance, optimisation));
   }
   const n = Math.max(l1.profile.length, l2.profile.length);
   const x = resample(l1.profile, n);
@@ -213,8 +293,8 @@ export function mwTolerance(lanes: ComparableLane[], percent: number): number {
   let min = Infinity;
   let max = -Infinity;
   for (const l of lanes)
-    for (const v of l.mw) {
-      if (!Number.isFinite(v)) continue;
+    for (const [i, v] of l.mw.entries()) {
+      if (!Number.isFinite(v) || l.uncertain?.includes(i)) continue;
       if (v < min) min = v;
       if (v > max) max = v;
     }

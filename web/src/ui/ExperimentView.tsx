@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { csvCell } from '../core/csv';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { LibraryEntry } from '../core/identify';
 import { extraValue, laneFieldsOf } from '../core/lanefields';
-import { labLabel, type Experiment, type Lab, type Lane, type Marker } from '../core/types';
-import { saveExperiment } from '../storage/db';
+import { labLabel, type Experiment, type ExperimentInfo, type Lab, type Lane, type Marker } from '../core/types';
+import { getExperiment, saveExperiment, storageErrorMessage } from '../storage/db';
 import { ExperimentReport } from './ExperimentReport';
 import { downloadText, safeFilename } from './imageio';
 import { LabSelect } from './Labs';
@@ -18,9 +19,54 @@ interface Props {
   notify: (msg: string) => void;
   /** Identify lanes (`${experimentId}/${laneId}`) against the reference library. */
   onIdentify: (laneRefs: string[]) => void;
+  /** Set while there are changes that were not saved. */
+  unsavedRef: RefObject<boolean>;
+  /** The stored experiment had changed meanwhile, so the edited one was saved under this id. */
+  onCopied: (id: string) => void;
 }
 
-export function ExperimentView({ experiment, markers, labs, library, onBack, onEdit, notify, onIdentify }: Props) {
+/**
+ * The page of an experiment. A newer version (saved in another tab or downloaded from Drive) is shown at once,
+ * unless there are unsaved changes: then they are kept, and saving them creates a copy.
+ */
+export function ExperimentView(props: Omit<Props, 'experiment'> & { experiment: ExperimentInfo }) {
+  const { experiment, unsavedRef } = props;
+  const { id, updatedAt, labId } = experiment;
+  /** The version shown, with its images. */
+  const [shown, setShown] = useState<Experiment | null>(null);
+  const [outdated, setOutdated] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const shownRef = useRef<Experiment | null>(null);
+  useEffect(() => {
+    let alive = true;
+    // The same version read again is another object: it must not look like a change.
+    const current = () => shownRef.current?.updatedAt === updatedAt && shownRef.current.labId === labId;
+    const load = async () => {
+      if (current()) return setOutdated(false);
+      const e = unsavedRef.current ? undefined : await getExperiment(id);
+      if (!alive) return;
+      if (unsavedRef.current) return setOutdated(shownRef.current?.updatedAt !== updatedAt);
+      if (!e) return;
+      shownRef.current = e;
+      setShown(e);
+      setOutdated(false);
+    };
+    load().catch((e) => alive && setError((e as Error).message));
+    return () => {
+      alive = false;
+    };
+  }, [id, updatedAt, labId, unsavedRef]);
+  useEffect(
+    () => () => {
+      unsavedRef.current = false;
+    },
+    [unsavedRef],
+  );
+  if (!shown) return <div className="page empty">{error ? `The experiment could not be read: ${error}` : 'Loading…'}</div>;
+  return <ExperimentEditor key={shown.updatedAt} {...props} experiment={shown} outdated={outdated} />;
+}
+
+function ExperimentEditor({ experiment, markers, labs, library, onBack, onEdit, notify, onIdentify, unsavedRef, onCopied, outdated }: Props & { outdated: boolean }) {
   const [lanes, setLanes] = useState<Lane[]>(experiment.lanes);
   const [name, setName] = useState(experiment.name);
   const [comments, setComments] = useState(experiment.comments);
@@ -30,6 +76,11 @@ export function ExperimentView({ experiment, markers, labs, library, onBack, onE
   const dirty =
     lanes !== experiment.lanes || name !== experiment.name || comments !== experiment.comments || labId !== (experiment.labId ?? null) ||
     laneFields.join('\n') !== laneFieldsOf(experiment).join('\n');
+  const saving = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!saving.current) unsavedRef.current = dirty;
+  }, [dirty, unsavedRef]);
   const lab = labs.find((l) => l.id === labId);
   const marker = markers.find((m) => m.id === experiment.markerId);
   const H = 360;
@@ -41,18 +92,31 @@ export function ExperimentView({ experiment, markers, labs, library, onBack, onE
   const edited: Experiment = { ...base, name: name.trim() || experiment.name, comments, lanes, labId, ...(laneFields.length ? { laneFields } : {}) };
 
   const save = async () => {
-    await saveExperiment(edited);
-    notify('Experiment saved.');
+    // The saved version is loaded as soon as the database announces it.
+    saving.current = true;
+    unsavedRef.current = false;
+    setError(null);
+    try {
+      const saved = await saveExperiment(edited, experiment.updatedAt);
+      if (saved.copied) onCopied(saved.id);
+      else notify('Experiment saved.');
+    } catch (e) {
+      unsavedRef.current = true;
+      setError(storageErrorMessage(e));
+    } finally {
+      saving.current = false;
+    }
   };
 
   const exportBands = () => {
-    const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
-    const rows = [['laboratory', 'city', 'country', 'lane', 'reference', 'strain', 'genus', 'species', 'country', 'mlst', ...laneFields, 'band', 'position', 'molecular_weight'].map((h) => (/^[a-z_]+$/.test(h) ? h : q(h))).join(',')];
+    const q = csvCell;
+    const doubtful = experiment.normalised.some((n) => n.uncertain?.length);
+    const rows = [['laboratory', 'city', 'country', 'lane', 'reference', 'strain', 'genus', 'species', 'country', 'mlst', ...laneFields, 'band', 'position', 'molecular_weight', ...(doubtful ? ['doubtful'] : [])].map((h) => (/^[a-z_]+$/.test(h) ? h : q(h))).join(',')];
     for (const l of lanes) {
       const n = experiment.normalised.find((x) => x.laneId === l.id);
       n?.mw.forEach((mw, i) =>
         rows.push(
-          [q(lab?.name ?? ''), q(lab?.city ?? ''), q(lab?.country ?? ''), q(l.name), l.isReference, q(l.meta.strain), q(l.meta.genus), q(l.meta.species), q(l.meta.country), q(l.meta.mlst), ...laneFields.map((f) => q(extraValue(l, f))), i + 1, n.positions[i].toFixed(2), mw.toFixed(3)].join(','),
+          [q(lab?.name ?? ''), q(lab?.city ?? ''), q(lab?.country ?? ''), q(l.name), l.isReference, q(l.meta.strain), q(l.meta.genus), q(l.meta.species), q(l.meta.country), q(l.meta.mlst), ...laneFields.map((f) => q(extraValue(l, f))), i + 1, n.positions[i].toFixed(2), mw.toFixed(3), ...(doubtful ? [n.uncertain?.includes(i) ? 1 : 0] : [])].join(','),
         ),
       );
     }
@@ -97,6 +161,12 @@ export function ExperimentView({ experiment, markers, labs, library, onBack, onE
           </button>
         </div>
       </div>
+      {error && <div className="alert error" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
+      {outdated && dirty && (
+        <div className="alert warn" style={{ marginBottom: 12 }}>
+          This experiment was changed in another tab or computer. If you save, your version is kept as a separate copy.
+        </div>
+      )}
       <div className="stack" style={{ gap: 16 }}>
         <div className="card stack">
           <div className="row" style={{ alignItems: 'flex-start' }}>
@@ -127,7 +197,8 @@ export function ExperimentView({ experiment, markers, labs, library, onBack, onE
               </>
             ) : (
               <>
-                Marker: <b>{marker?.name ?? 'unknown'}</b> · {experiment.lanes.length} lanes · {experiment.darkBackground ? 'dark' : 'light'}{' '}
+                Marker: <b>{marker?.name ?? 'unknown'}</b>
+                {experiment.fitMethod !== undefined && ' (weights interpolated between its bands)'} · {experiment.lanes.length} lanes · {experiment.darkBackground ? 'dark' : 'light'}{' '}
                 background · created {new Date(experiment.createdAt).toLocaleDateString()}
               </>
             )}
@@ -154,7 +225,7 @@ export function ExperimentView({ experiment, markers, labs, library, onBack, onE
                       {n.positions.map((p, i) => (
                         <div
                           key={i}
-                          title={`${n.mw[i].toPrecision(4)}`}
+                          title={`${n.mw[i].toPrecision(4)}${n.uncertain?.includes(i) ? ' (doubtful)' : ''}`}
                           style={{
                             position: 'absolute',
                             left: -3,
@@ -162,6 +233,7 @@ export function ExperimentView({ experiment, markers, labs, library, onBack, onE
                             top: (p / n.height) * H - 1,
                             height: 2,
                             background: l.isReference ? 'var(--ref)' : experiment.bandColour,
+                            opacity: n.uncertain?.includes(i) ? 0.45 : 1,
                           }}
                         />
                       ))}
@@ -199,7 +271,7 @@ export function ExperimentView({ experiment, markers, labs, library, onBack, onE
                         )}
                       </td>
                       <td>{n?.mw.length ?? 0}</td>
-                      <td className="muted">{n?.mw.map((v) => v.toPrecision(4)).join(', ')}</td>
+                      <td className="muted">{n?.mw.map((v, i) => `${v.toPrecision(4)}${n.uncertain?.includes(i) ? '?' : ''}`).join(', ')}</td>
                       <td>
                         {n && !l.isReference && (
                           <button className="link" onClick={() => onIdentify([`${experiment.id}/${l.id}`])}>

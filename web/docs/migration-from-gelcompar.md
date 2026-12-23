@@ -28,7 +28,7 @@ In short:
 | Densitometric curves | Lane profiles of gel experiments | Imported band tables have no curves. |
 | Band-based coefficients: Dice, Jaccard, Ochiai, Jeffrey's X, band difference | The same coefficients | Kulczynski and simple matching are not available. |
 | Curve-based coefficients: Pearson correlation, cosine | Pearson correlation, cosine coefficient, Euclidean and Manhattan distances | Only between gel lanes; GelJ Web has no curve "optimisation" shift. |
-| **Position tolerance** and **optimisation** (%) | **Tolerance** (% of the molecular-weight range of the compared lanes) | Not numerically equivalent: GelCompar's tolerance is a % of the normalised gel length. Start with 1–3 % and check that obvious duplicates match. There is no optimisation shift. |
+| **Position tolerance** and **optimisation** (%) | **Tolerance** and **Optimisation** (%) | *% of the lane length* (the default for lanes with the same marker) is the closest equivalent, with the same percentage as in GelCompar. For imported tables of molecular weights, or lanes with different markers, *% of the weight of each band* is used. *% of the molecular-weight range* is not numerically equivalent. Check that obvious duplicates match. |
 | Clustering: UPGMA, Ward, single and complete linkage, neighbour joining | UPGMA, UPGMC, single, complete, mean linkage and Ward | Neighbour joining is not available; the Newick export can be loaded into other tools. |
 | Cophenetic correlation, cluster error flags | Cophenetic correlation and **bootstrap** support of the branches | |
 | Cut-off on the dendrogram (e.g. 80 % for PFGE pulsotypes) | **Cut-off at** (%) on the Compare page; clusters are coloured, numbered and exported as CSV | Saved with the comparison. |
@@ -94,9 +94,9 @@ Lane names and metadata can be edited on the experiment page; the bands cannot.
   measures (Pearson, cosine, Euclidean, Manhattan) are disabled while imported lanes are selected,
   because those lanes have no densitometric curve; GelJ Web does not invent one.
 - Molecular weights estimated by two programs, two reference systems or two markers differ by a few per
-  cent, more at the ends of the marker range. Increase the tolerance (e.g. from 1 % to 2–3 %) until known
-  duplicates match, and check the *Band matching* tab. In the sample data, imported lanes match the
-  corresponding lanes of the sample gel at 100 % with a 3 % tolerance, but only at 33–60 % with 1 %.
+  cent, more at the ends of the marker range. Increase the tolerance until known duplicates match, and check
+  the *Band matching* tab. In the sample data, with a tolerance in % of the molecular-weight range, imported lanes
+  match the corresponding lanes of the sample gel at 100 % with 3 %, but only at 33–60 % with 1 %.
 - Lanes imported with **positions** (% of a normalised gel) can only be compared with lanes imported from
   the same reference system; GelJ Web warns when they are mixed with other lanes.
 - Use the marker that the original data was normalised with when you analyse new gels (or define it on

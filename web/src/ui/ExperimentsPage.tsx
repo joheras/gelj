@@ -1,25 +1,30 @@
 import { useRef, useState } from 'react';
 import { BUILTIN_MARKERS } from '../core/markers';
 import { SAMPLE_PROFILES, syntheticGel } from '../core/synthetic';
-import type { Experiment, Lab, Marker } from '../core/types';
-import { deleteExperiment, exportBackup, getDefaultLabId, importBackup } from '../storage/db';
+import type { ExperimentInfo, Lab, Marker } from '../core/types';
+import { deleteEditsOf, type Edit } from '../storage/edits';
+import { deleteExperiment, exportBackup, exportBackupFiles, getDefaultLabId } from '../storage/db';
 import { BandTableImport } from './BandTableImport';
 import { driveEnabled } from '../drive/config';
 import { DesktopImport } from './DesktopImport';
 import { ShareDialog } from './DrivePanel';
-import { downloadText, fileToGray, safeFilename } from './imageio';
+import { Thumbnail } from './Thumbnail';
+import { UnfinishedEdits } from './UnfinishedEdits';
+import { useImport } from './useImport';
+import { downloadBlob, downloadText, fileToGray, safeFilename } from './imageio';
 import { newWork, type WorkState } from './experimentio';
 
 interface Props {
-  experiments: Experiment[];
+  experiments: ExperimentInfo[];
   markers: Marker[];
   labs: Lab[];
   onNew: (work: WorkState) => void;
-  onOpen: (e: Experiment) => void;
+  onOpen: (e: ExperimentInfo) => void;
+  onResume: (e: Edit) => void;
   notify: (msg: string) => void;
 }
 
-export function ExperimentsPage({ experiments, markers, labs, onNew, onOpen, notify }: Props) {
+export function ExperimentsPage({ experiments, markers, labs, onNew, onOpen, onResume, notify }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const importRef = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(false);
@@ -52,10 +57,14 @@ export function ExperimentsPage({ experiments, markers, labs, onNew, onOpen, not
     return labs.some((l) => l.id === id) ? id : null;
   };
 
-  const importFile = async (file: File) => {
+  const [importData, importDialog] = useImport();
+  const importFiles = async (files: File[]) => {
     setError(null);
     try {
-      const res = await importBackup(JSON.parse(await file.text()));
+      const data: unknown[] = [];
+      for (const f of files) data.push(JSON.parse(await f.text()));
+      const res = await importData(data);
+      if (!res) return;
       notify(`Imported ${res.experiments} experiments, ${res.markers} markers, ${res.labs} laboratories, ${res.comparisons} comparisons and ${res.library} reference-library entries.`);
     } catch (e) {
       setError(`Import failed: ${(e as Error).message}`);
@@ -63,13 +72,24 @@ export function ExperimentsPage({ experiments, markers, labs, onNew, onOpen, not
   };
 
   const exportAll = async () => {
-    const data = await exportBackup();
-    downloadText(`gelj-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data));
+    setError(null);
+    try {
+      const files = await exportBackupFiles();
+      const name = `gelj-backup-${new Date().toISOString().slice(0, 10)}`;
+      files.forEach((f, i) => downloadBlob(`${name}${files.length > 1 ? `-${i + 1}of${files.length}` : ''}.json`, f));
+      if (files.length > 1) notify(`The backup is large and was saved as ${files.length} files. Keep them all; select them together to import them.`);
+    } catch (e) {
+      setError(`The backup could not be made: ${(e as Error).message}`);
+    }
   };
 
-  const exportOne = async (e: Experiment) => {
-    const data = await exportBackup([e.id]);
-    downloadText(`${safeFilename(e.name)}.gelj.json`, JSON.stringify(data));
+  const exportOne = async (e: ExperimentInfo) => {
+    try {
+      const data = await exportBackup([e.id]);
+      downloadText(`${safeFilename(e.name)}.gelj.json`, JSON.stringify(data));
+    } catch (err) {
+      setError(`${e.name} could not be exported: ${(err as Error).message}`);
+    }
   };
 
   const markerName = (id: string | null) => markers.find((m) => m.id === id)?.name ?? '—';
@@ -150,15 +170,18 @@ export function ExperimentsPage({ experiments, markers, labs, onNew, onOpen, not
           ref={importRef}
           type="file"
           hidden
+          multiple
           accept=".json,application/json"
           onChange={(e) => {
-            const f = e.target.files?.[0];
+            const files = [...(e.target.files ?? [])];
             e.target.value = '';
-            if (f) importFile(f);
+            if (files.length) importFiles(files);
           }}
         />
       </div>
+      {importDialog}
       {error && <div className="alert error" style={{ marginBottom: 12 }}>{error}</div>}
+      <UnfinishedEdits onResume={onResume} notify={notify} />
       {experiments.length === 0 ? (
         <div
           className="card empty"
@@ -184,7 +207,7 @@ export function ExperimentsPage({ experiments, markers, labs, onNew, onOpen, not
           {experiments.map((e) => (
             <div className="card exp-card" key={e.id}>
               <div className="thumb" onClick={() => onOpen(e)} title="Open">
-                <img src={e.image} alt="" />
+                <Thumbnail experiment={e} />
               </div>
               <div className="body">
                 <div className="row">
@@ -216,7 +239,9 @@ export function ExperimentsPage({ experiments, markers, labs, onNew, onOpen, not
                   <button
                     className="danger"
                     onClick={async () => {
-                      if (window.confirm(`Delete "${e.name}"? This cannot be undone.`)) await deleteExperiment(e.id);
+                      if (!window.confirm(`Delete "${e.name}", with any unfinished changes to it? This cannot be undone.`)) return;
+                      await deleteExperiment(e.id);
+                      await deleteEditsOf(e.id).catch(() => {});
                     }}
                   >
                     Delete

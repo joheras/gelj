@@ -16,9 +16,9 @@
 // interfaces, so it is unit-tested with in-memory implementations (sync.test.ts).
 import type { Backup } from '../storage/db';
 import { parseBackup } from '../storage/backup';
+import { canonicalJson } from '../core/json';
 import type { LibraryEntry } from '../core/identify';
 import type { Comparison, Experiment, Lab, Marker } from '../core/types';
-import { uid } from '../core/uid';
 
 export const KINDS = ['experiments', 'markers', 'comparisons', 'labs', 'library'] as const;
 export type Kind = (typeof KINDS)[number];
@@ -34,8 +34,10 @@ export type AnyRecord = RecordOf[Kind];
 
 /** The local database, as seen by the sync. Writes must not change the records (no new updatedAt). */
 export interface LocalStore {
-  list(kind: Kind): Promise<AnyRecord[]>;
+  /** The `hashRecord` of every record, by id. Experiments are large: they are read one at a time, when needed. */
+  hashes(kind: Kind): Promise<Map<string, string>>;
   get(kind: Kind, id: string): Promise<AnyRecord | undefined>;
+  /** Writes all the records or, if it fails, none of them. */
   put(kind: Kind, records: AnyRecord[]): Promise<void>;
   remove(kind: Kind, ids: string[]): Promise<void>;
 }
@@ -68,6 +70,8 @@ export interface DriveClient {
   folderExists(id: string): Promise<boolean>;
   /** Every record file created by this app that is not in the trash, wherever it is. */
   listRecords(): Promise<RemoteFile[]>;
+  /** Current metadata of one record file; null if it was deleted or is in the trash. */
+  stat(fileId: string): Promise<RemoteFile | null>;
   download(fileId: string): Promise<unknown>;
   /** Creates (no fileId) or replaces a record file. */
   upload(file: { kind: Kind; rid: string; hash: string; name: string; folderId: string; fileId?: string }, content: string): Promise<RemoteFile>;
@@ -114,13 +118,6 @@ export interface SyncResult {
 }
 
 const key = (kind: Kind, id: string) => `${kind}:${id}`;
-
-/** JSON with sorted object keys, so equal records always hash the same. */
-export function canonicalJson(v: unknown): string {
-  return JSON.stringify(v, (_k, x) =>
-    x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, (x as Record<string, unknown>)[k]])) : x,
-  );
-}
 
 export async function hashRecord(r: unknown): Promise<string> {
   return hashString(canonicalJson(r));
@@ -175,10 +172,10 @@ export async function pendingChanges(local: LocalStore, state: SyncState): Promi
   let n = 0;
   const seen = new Set<string>();
   for (const kind of KINDS) {
-    for (const r of await local.list(kind)) {
-      const k = key(kind, r.id);
+    for (const [id, hash] of await local.hashes(kind)) {
+      const k = key(kind, id);
       seen.add(k);
-      if (state.records[k]?.localHash !== (await hashRecord(r))) n++;
+      if (state.records[k]?.localHash !== hash) n++;
     }
   }
   for (const k of Object.keys(state.records)) if (!seen.has(k)) n++;
@@ -189,11 +186,12 @@ function conflictName(name: string, from: string): string {
   return `${name} (conflict copy from ${from} ${new Date().toISOString().slice(0, 16).replace('T', ' ')})`;
 }
 
-/** A copy of a record under a new id, so that both versions survive a conflict. Null for library entries. */
-function copyRecord(kind: Kind, r: AnyRecord, from: string): AnyRecord | null {
-  if (kind === 'library') return null;
-  const named = r as Experiment | Marker | Comparison | Lab;
-  return { ...named, id: uid(), name: conflictName(named.name, from) };
+/**
+ * A copy of a record under a new id, so that both versions survive a conflict. The id depends only on the
+ * record and its contents (`hash`), so resolving the same conflict again does not add another copy.
+ */
+function copyRecord(r: Experiment | Marker | Comparison | Lab, hash: string, from: string): AnyRecord {
+  return { ...r, id: `${r.id}-conflict-${hash.slice(0, 12)}`, name: conflictName(r.name, from) };
 }
 
 /**
@@ -238,13 +236,26 @@ export async function syncOnce(local: LocalStore, drive: DriveClient, initial: S
     const prev = images.get(im.hash);
     if (!prev || im.modifiedTime > prev.modifiedTime) images.set(im.hash, im);
   }
+  /** Experiment of this computer that has each image. */
   let localImages: Map<string, string> | null = null;
+  /** Images of the last experiment read, or downloaded since then. */
+  let atHand = new Map<string, string>();
+  const readImages = async (id: string) => {
+    atHand = new Map();
+    const e = (await local.get('experiments', id)) as Experiment | undefined;
+    if (e) await mapImages(e, async (im) => (atHand.set(await imageHash(im), im), im));
+  };
   const knownImage = async (hash: string): Promise<string | undefined> => {
     if (!localImages) {
       localImages = new Map();
-      for (const e of (await local.list('experiments')) as Experiment[]) await mapImages(e, async (im) => (localImages!.set(await imageHash(im), im), im));
+      for (const id of (await local.hashes('experiments')).keys()) {
+        await readImages(id);
+        for (const h of atHand.keys()) localImages.set(h, id);
+      }
     }
-    return localImages.get(hash);
+    const id = localImages.get(hash);
+    if (!atHand.has(hash) && id !== undefined) await readImages(id);
+    return atHand.get(hash);
   };
 
   /** The record as written in Drive: experiment images are uploaded (if new) and replaced by references. */
@@ -273,7 +284,7 @@ export async function syncOnce(local: LocalStore, drive: DriveClient, initial: S
       const remoteImage = images.get(hash);
       if (!remoteImage) throw new Error(`an image of the experiment (${hash}) is missing in Google Drive`);
       const got = await drive.downloadImage(remoteImage.id);
-      localImages!.set(hash, got);
+      atHand.set(hash, got);
       return got;
     };
     const b = data as { experiments?: Record<string, unknown>[] };
@@ -288,21 +299,29 @@ export async function syncOnce(local: LocalStore, drive: DriveClient, initial: S
     return { record: unwrapRecord(kind, rid, data), refs: [...refs] };
   };
 
-  const upload = async (kind: Kind, r: AnyRecord, localHash: string, fileId?: string) => {
+  /**
+   * Uploads a record; `replace` is the version in Drive it replaces. If another computer changed that file in
+   * the meantime nothing is uploaded: both sides are then changed, and the next sync resolves the conflict.
+   */
+  const upload = async (kind: Kind, r: AnyRecord, localHash: string, replace?: RemoteFile): Promise<boolean> => {
     const { record, refs } = await toRemote(kind, r);
+    if (replace && (await drive.stat(replace.id))?.hash !== replace.hash) return false;
+    const fileId = replace?.id;
     const f = await drive.upload({ kind, rid: r.id, hash: localHash, name: recordName(kind, r), folderId, fileId }, JSON.stringify(wrapRecord(kind, record)));
     state.records[key(kind, r.id)] = { fileId: f.id, localHash, remoteHash: f.hash, ...(refs ? { images: refs } : {}) };
     res.uploaded++;
+    return true;
   };
   /** The record was saved again while this sync was running: leave it for the next sync. */
   const changedMeanwhile = async (kind: Kind, id: string, expected: string | null) => {
     const cur = await local.get(kind, id);
     return (cur ? await hashRecord(cur) : null) !== expected;
   };
-  const download = async (kind: Kind, f: RemoteFile, expected: string | null): Promise<AnyRecord | null> => {
+  const download = async (kind: Kind, f: RemoteFile, expected: string | null, copy?: AnyRecord): Promise<AnyRecord | null> => {
     const { record: r, refs } = await fromRemote(kind, f.rid, await drive.download(f.id));
     if (await changedMeanwhile(kind, f.rid, expected)) return null;
-    await local.put(kind, [r]);
+    // The copy of the local version (conflicts) is written together with the version that replaces it.
+    await local.put(kind, copy ? [r, copy] : [r]);
     state.records[key(kind, f.rid)] = { fileId: f.id, localHash: await hashRecord(r), remoteHash: f.hash, ...(refs ? { images: refs } : {}) };
     res.downloaded++;
     return r;
@@ -315,25 +334,28 @@ export async function syncOnce(local: LocalStore, drive: DriveClient, initial: S
   };
 
   for (const kind of KINDS) {
-    const localRecords = new Map((await local.list(kind)).map((r) => [r.id, r]));
-    const ids = new Set<string>([...localRecords.keys()]);
+    const localHashes = await local.hashes(kind);
+    const ids = new Set<string>(localHashes.keys());
     for (const f of remote.values()) if (f.kind === kind) ids.add(f.rid);
     for (const k of Object.keys(state.records)) if (k.startsWith(`${kind}:`)) ids.add(k.slice(kind.length + 1));
 
     for (const id of ids) {
       const k = key(kind, id);
-      const r = localRecords.get(id);
-      const f = remote.get(k);
       const base = state.records[k];
-      const localHash = r ? await hashRecord(r) : null;
-      const localChanged = !base || localHash !== base.localHash;
-      const remoteChanged = !base || (f?.hash ?? null) !== base.remoteHash || (!!f && f.id !== base.fileId);
-
       try {
-        if (!r && !f) {
+        // A file missing from the listing is asked for by its id before it is taken as deleted.
+        const f = remote.get(k) ?? (base ? ((await drive.stat(base.fileId)) ?? undefined) : undefined);
+        const localHash = localHashes.get(id) ?? null;
+        const localChanged = !base || localHash !== base.localHash;
+        const remoteChanged = !base || (f?.hash ?? null) !== base.remoteHash || (!!f && f.id !== base.fileId);
+        const upToDate = !localChanged && !remoteChanged;
+        const r = localHash === null || upToDate ? undefined : await local.get(kind, id);
+        // Saved again or deleted since its hash was read: leave it for the next sync.
+        if (localHash !== null && !upToDate && (!r || (await hashRecord(r)) !== localHash)) continue;
+        if (localHash === null && !f) {
           delete state.records[k];
-        } else if (!localChanged && !remoteChanged) {
-          // Up to date.
+        } else if (upToDate) {
+          // Nothing to do.
         } else if (r && !f) {
           if (base && !localChanged) {
             // Deleted in Drive (from another computer) and unchanged here.
@@ -356,7 +378,7 @@ export async function syncOnce(local: LocalStore, drive: DriveClient, initial: S
             if (got && base) res.messages.push(`"${label(got)}" was deleted here but changed on another computer; it was restored.`);
           }
         } else if (r && f) {
-          if (!remoteChanged) await upload(kind, r, localHash!, f.id);
+          if (!remoteChanged) await upload(kind, r, localHash!, f);
           else if (!localChanged) await download(kind, f, localHash);
           else {
             const { same, remoteRecord, refs } = await sameContent(kind, r, f);
@@ -393,18 +415,16 @@ export async function syncOnce(local: LocalStore, drive: DriveClient, initial: S
    */
   async function resolveConflict(kind: Kind, r: AnyRecord, remoteRecord: AnyRecord, f: RemoteFile, localHash: string) {
     if (kind === 'library') {
-      await upload(kind, r, localHash, f.id);
+      if (!(await upload(kind, r, localHash, f))) return;
       res.messages.push(`Reference-library entry ${r.id} changed here and on another computer; this computer's version was kept.`);
       return;
     }
     const localWins = kind === 'experiments' && (r as Experiment).updatedAt > (remoteRecord as Experiment).updatedAt;
     if (localWins) {
-      await local.put(kind, [copyRecord(kind, remoteRecord, 'Drive')!]);
-      await upload(kind, r, localHash, f.id);
-    } else {
-      if (!(await download(kind, f, localHash))) return;
-      await local.put(kind, [copyRecord(kind, r, 'this computer')!]);
-    }
+      const copy = copyRecord(remoteRecord as Experiment, f.hash, 'Drive');
+      if (!(await local.get(kind, copy.id))) await local.put(kind, [copy]);
+      if (!(await upload(kind, r, localHash, f))) return;
+    } else if (!(await download(kind, f, localHash, copyRecord(r as Marker, localHash, 'this computer')))) return;
     res.messages.push(`"${label(r)}" changed here and on another computer: both versions were kept (the older one as a conflict copy).`);
   }
 

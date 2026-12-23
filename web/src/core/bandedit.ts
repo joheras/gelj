@@ -1,6 +1,7 @@
 // Pure helpers for manual band editing in the assistant: snapping to profile peaks, multi-selection of
 // bands and copying bands from one lane to others.
 import { findMaxima } from './peaks';
+import type { Lane } from './types';
 
 /** Vertical extent of a lane in the image (band positions are measured from `y`). */
 export interface LaneSpan {
@@ -44,6 +45,29 @@ export function snapToPeak(y: number, peaks: number[], radius: number): number {
 /** Rounds a position and keeps it inside a lane of height `h`. */
 export function clampBand(y: number, h: number): number {
   return Math.max(0, Math.min(Math.max(0, h - 1), Math.round(y)));
+}
+
+/** Why a band cannot be put at `y` in a lane of height `h` with these bands, or null. */
+export function bandProblem(bands: number[], y: number, h: number): string | null {
+  if (!Number.isFinite(y)) return 'Type a number.';
+  if (y < 0 || y > h - 1) return `The position must be between 0 and ${Math.max(0, Math.ceil(h) - 1)}.`;
+  return bands.includes(y) ? `There is already a band at ${y}.` : null;
+}
+
+/** Moves a band to `y`, keeping them sorted. Returns its new index too. */
+export function setBand(bands: number[], index: number, y: number): { bands: number[]; index: number } {
+  const next = bands.map((b, i) => (i === index ? y : b)).sort((a, b) => a - b);
+  return { bands: next, index: next.indexOf(y) };
+}
+
+/** Moves a band by `delta` px, stopping next to its neighbours and at the ends of the lane. */
+export function stepBand(bands: number[], index: number, delta: number, h: number): number[] {
+  const lo = index > 0 ? bands[index - 1] + 1 : 0;
+  const hi = index < bands.length - 1 ? bands[index + 1] - 1 : clampBand(h, h);
+  const y = Math.max(lo, Math.min(hi, clampBand(bands[index] + delta, h)));
+  // Between two neighbours without room, or already against one: it stays.
+  if (lo > hi || Math.sign(y - bands[index]) !== Math.sign(delta)) return bands;
+  return bands.map((b, i) => (i === index ? y : b));
 }
 
 /**
@@ -149,4 +173,30 @@ export function nearestBand(bands: number[], y: number, radius: number): number 
     }
   });
   return best;
+}
+
+// ---- Doubtful bands ----------------------------------------------------------------------------
+
+/** The lane without the doubts about bands that it no longer has (markers cannot have any). */
+export function pruneDoubts(lane: Lane): Lane {
+  if (!lane.uncertain) return lane;
+  const kept = lane.isReference ? [] : lane.uncertain.filter((y) => lane.bands.includes(y));
+  if (kept.length === lane.uncertain.length && kept.length > 0) return lane;
+  const { uncertain: _u, ...rest } = lane;
+  void _u;
+  return kept.length ? { ...rest, uncertain: kept } : rest;
+}
+
+/** Doubtful bands of a lane after its band at `from` moves to `to`. */
+export function movedDoubts(lane: Lane, from: number, to: number): Pick<Lane, 'uncertain'> {
+  return lane.uncertain ? { uncertain: lane.uncertain.map((y) => (y === from ? to : y)) } : {};
+}
+
+/** Marks some bands as doubtful or, if all of them already are, as firm. */
+export function toggleDoubts(lane: Lane, indices: number[]): Lane {
+  const ys = indices.map((i) => lane.bands[i]).filter((y) => y !== undefined);
+  const now = new Set(lane.uncertain);
+  const all = ys.every((y) => now.has(y));
+  for (const y of ys) if (all) now.delete(y); else now.add(y);
+  return pruneDoubts({ ...lane, uncertain: [...now].sort((a, b) => a - b) });
 }

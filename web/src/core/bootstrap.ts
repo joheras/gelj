@@ -1,39 +1,33 @@
 // Bootstrap support of dendrogram branches: characters (band classes or profile points) are resampled
 // with replacement, the distance matrix and the tree are rebuilt, and every branch of the original tree
 // gets the percentage of replicates in which the same group of lanes appears.
-import { cluster, type ClusterNode } from './cluster';
+import { UNKNOWN_BAND } from './bandmatch';
+import { cluster, shuffled, type ClusterNode } from './cluster';
+import { seededRandom } from './random';
 import { isBandBased, laneDistance, resample } from './similarity';
 import type { Linkage, SimilarityMethod } from './types';
+
+export { seededRandom };
 
 /** Characters resampled by the bootstrap. */
 export type BootstrapData =
   | { kind: 'binary'; matrix: number[][] }
   | { kind: 'profile'; profiles: number[][] };
 
-export function seededRandom(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    // mulberry32
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 /** Band-based coefficient computed from weighted presence/absence counts; returns a distance. */
 export function binaryDistance(method: SimilarityMethod, x: number[], y: number[], weights?: number[]): number {
   let a = 0; // both present
   let b = 0; // only in x
   let c = 0; // only in y
+  let unknown = 0; // doubtful in either: not compared
   for (let k = 0; k < x.length; k++) {
     const w = weights ? weights[k] : 1;
-    if (x[k] && y[k]) a += w;
+    if (x[k] === UNKNOWN_BAND || y[k] === UNKNOWN_BAND) unknown += w;
+    else if (x[k] && y[k]) a += w;
     else if (x[k]) b += w;
     else if (y[k]) c += w;
   }
-  if (a + b === 0 && a + c === 0) return 0;
+  if (a + b === 0 && a + c === 0) return unknown ? 1 : 0;
   if (a + b === 0 || a + c === 0) return 1;
   let s: number;
   switch (method) {
@@ -55,6 +49,9 @@ export function binaryDistance(method: SimilarityMethod, x: number[], y: number[
   return 1 - s;
 }
 
+/** Length of the blocks of profile points resampled together, as a fraction of the lane. */
+const PROFILE_BLOCK = 1 / 15;
+
 /** Distance matrix of one bootstrap replicate. */
 export function replicateDistances(method: SimilarityMethod, data: BootstrapData, random: () => number): number[][] {
   if (data.kind === 'binary') {
@@ -64,7 +61,14 @@ export function replicateDistances(method: SimilarityMethod, data: BootstrapData
     return square(data.matrix.length, (i, j) => binaryDistance(method, data.matrix[i], data.matrix[j], w));
   }
   const len = data.profiles[0]?.length ?? 0;
-  const idx = Array.from({ length: len }, () => Math.floor(random() * len));
+  // Neighbouring points of a profile are not independent (a band covers many of them), so blocks wider than a
+  // band are resampled instead of single points, which would give almost any branch a high support.
+  const block = Math.max(1, Math.round(len * PROFILE_BLOCK));
+  const idx: number[] = [];
+  while (idx.length < len) {
+    const start = Math.floor(random() * len);
+    for (let k = 0; k < block && idx.length < len; k++) idx.push((start + k) % len);
+  }
   const lanes = data.profiles.map((p) => ({ mw: [], profile: idx.map((i) => p[i]) }));
   return square(lanes.length, (i, j) => laneDistance(method, lanes[i], lanes[j], 0));
 }
@@ -84,16 +88,19 @@ function leaves(n: ClusterNode): number[] {
   return !n.left || !n.right ? [n.index] : [...leaves(n.left), ...leaves(n.right)];
 }
 
-/** Identifier of the set of leaves under every internal node. */
-function cladeKeys(tree: ClusterNode): Map<ClusterNode, string> {
+/**
+ * Identifier of the set of leaves under every internal node (`names`: lane of each leaf). Nodes at the height of
+ * their parent are left out: the order in which equally distant lanes were joined is not a group.
+ */
+function cladeKeys(tree: ClusterNode, names?: number[]): Map<ClusterNode, string> {
   const out = new Map<ClusterNode, string>();
-  const rec = (n: ClusterNode) => {
+  const rec = (n: ClusterNode, parent: number) => {
     if (!n.left || !n.right) return;
-    out.set(n, leaves(n).sort((a, b) => a - b).join(','));
-    rec(n.left);
-    rec(n.right);
+    if (Math.abs(parent - n.height) > 1e-9) out.set(n, leaves(n).map((i) => names?.[i] ?? i).sort((a, b) => a - b).join(','));
+    rec(n.left, n.height);
+    rec(n.right, n.height);
   };
-  rec(tree);
+  rec(tree, Infinity);
   return out;
 }
 
@@ -118,8 +125,11 @@ export class Bootstrap {
 
   run(count: number): void {
     for (let r = 0; r < count; r++) {
-      const t = cluster(replicateDistances(this.method, this.data, this.random), this.linkage);
-      for (const k of cladeKeys(t).values()) {
+      // Lanes in random order, so that ties are not always broken in the same way.
+      const d = replicateDistances(this.method, this.data, this.random);
+      const order = shuffled(d.length, this.random);
+      const t = cluster(order.map((i) => order.map((j) => d[i][j])), this.linkage);
+      for (const k of cladeKeys(t, order).values()) {
         const h = this.hits.get(k);
         if (h !== undefined) this.hits.set(k, h + 1);
       }
@@ -127,7 +137,7 @@ export class Bootstrap {
     }
   }
 
-  /** Support (0..100) of every internal node of the original tree. */
+  /** Support (0..100) of the internal nodes of the original tree that are groups (see cladeKeys). */
   support(): Map<ClusterNode, number> {
     const out = new Map<ClusterNode, number>();
     for (const [node, k] of this.keys) out.set(node, this.replicates ? (100 * (this.hits.get(k) ?? 0)) / this.replicates : 0);

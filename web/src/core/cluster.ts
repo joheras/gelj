@@ -1,4 +1,5 @@
 // Agglomerative hierarchical clustering on a distance matrix.
+import { seededRandom } from './random';
 import type { Linkage } from './types';
 
 export const LINKAGES: Linkage[] = ['UPGMA', 'UPGMC', 'Single linkage', 'Complete linkage', 'Mean linkage', 'Ward'];
@@ -155,4 +156,31 @@ export function copheneticCorrelation(dist: number[][], node: ClusterNode): numb
     syy += (y[k] - my) ** 2;
   }
   return sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : 1;
+}
+
+/**
+ * Whether tied distances make the tree one of several possible ones: clustering the same lanes in other orders
+ * gives other merge heights. Tries a few orders, so it can miss a tie but never reports one that is not there.
+ */
+export function dependsOnOrder(dist: number[][], tree: ClusterNode, linkage: Linkage): boolean {
+  const n = dist.length;
+  if (n < 3) return false;
+  const reference = cophenetic(tree, n);
+  const random = seededRandom(n);
+  for (let t = 0; t < 4; t++) {
+    const order = t === 0 ? dist.map((_, i) => n - 1 - i) : shuffled(n, random);
+    const c = cophenetic(cluster(order.map((i) => order.map((j) => dist[i][j])), linkage), n);
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (Math.abs(c[i][j] - reference[order[i]][order[j]]) > 1e-9) return true;
+  }
+  return false;
+}
+
+/** The numbers 0..n-1 in random order. */
+export function shuffled(n: number, random: () => number): number[] {
+  const out = Array.from({ length: n }, (_, i) => i);
+  for (let i = n - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
 }

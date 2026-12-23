@@ -100,6 +100,18 @@ export class FetchDrive implements DriveClient, ShareSource {
     });
   }
 
+  async stat(fileId: string): Promise<RemoteFile | null> {
+    try {
+      const f = await this.call<FileMeta>(`${API}/files/${fileId}?fields=id,trashed,modifiedTime,appProperties`);
+      const a = f.appProperties ?? {};
+      if (f.trashed || !KINDS.includes(a.kind as Kind) || !a.rid || !a.hash) return null;
+      return { id: f.id, kind: a.kind as Kind, rid: a.rid, hash: a.hash, modifiedTime: f.modifiedTime ?? '' };
+    } catch (e) {
+      if (e instanceof DriveError && e.status === 404) return null;
+      throw e;
+    }
+  }
+
   async download(fileId: string): Promise<unknown> {
     const res = await this.call<Response>(`${API}/files/${fileId}?alt=media`, {}, true);
     return JSON.parse(await res.text());

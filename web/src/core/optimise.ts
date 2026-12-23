@@ -3,18 +3,23 @@
 // and every setting gets a quality score — the cophenetic correlation of its dendrogram and, when the
 // lanes have a known grouping, the adjusted Rand index between that grouping and the cut-off clusters.
 import { cluster, copheneticCorrelation, type ClusterNode } from './cluster';
-import { bandDistance, isBandBased, mwTolerance, sortedBands, sortedCommonBands, type ComparableLane } from './similarity';
+import { bandDistance, distanceMatrix, isBandBased, sortedBands, sortedCommonBands, type ComparableLane } from './similarity';
+import { absoluteTolerance, classDistances, laneClasses } from './tolerance';
 import { cutTree, similarityToHeight } from './treecut';
-import type { Linkage, SimilarityMethod } from './types';
+import type { Linkage, SimilarityMethod, ToleranceMode } from './types';
 
 export type ScanCriterion = 'cophenetic' | 'ari';
 
 export interface ScanOptions {
   method: SimilarityMethod;
   linkage: Linkage;
-  /** Tolerances to try, in % of the molecular-weight range. */
+  /** Meaning of the percentages (the lanes must be prepared for it, see `comparable`); absent = 'range'. */
+  mode?: ToleranceMode;
+  /** Compute the similarities from the band classes. They ignore the optimisation. */
+  classes?: boolean;
+  /** Tolerances to try, in % (see `mode`). */
   tolerances: number[];
-  /** Optimisations to try, in % of the molecular-weight range (same units as the tolerance). */
+  /** Optimisations to try, in the units of the tolerance. */
   optimisations: number[];
   /** Known group of every lane (e.g. its MLST type); empty or null = unknown, left out of the index. */
   groups?: (string | null | undefined)[];
@@ -78,9 +83,8 @@ export function adjustedRandIndex(a: (string | number)[], b: (string | number)[]
 /** Data prepared once for every point of a scan. */
 export interface ScanContext {
   options: ScanOptions;
+  lanes: ComparableLane[];
   bands: number[][];
-  /** Molecular-weight range (1% of tolerance = range / 100). */
-  range: number;
   /** Lanes with a known group, and their groups. */
   known: number[];
   knownGroups: string[];
@@ -98,7 +102,7 @@ export function prepareScan(lanes: ComparableLane[], options: ScanOptions): Scan
       knownGroups.push(v);
     }
   });
-  return { options, bands: lanes.map((l) => sortedBands(l.mw)), range: mwTolerance(lanes, 100), known, knownGroups };
+  return { options, lanes, bands: lanes.map((l) => sortedBands(l.match ?? l.mw)), known, knownGroups };
 }
 
 /** Distance matrix of a band-based coefficient for absolute tolerance and optimisation. */
@@ -110,7 +114,7 @@ export function bandDistanceMatrix(method: SimilarityMethod, bands: number[][], 
       const b1 = bands[i].length;
       const b2 = bands[j].length;
       const v =
-        b1 === 0 && b2 === 0 ? 0 : b1 === 0 || b2 === 0 ? 1 : bandDistance(method, b1, b2, sortedCommonBands(bands[i], bands[j], tolerance, optimisation));
+        b1 === 0 || b2 === 0 ? 1 : bandDistance(method, b1, b2, sortedCommonBands(bands[i], bands[j], tolerance, optimisation));
       d[i][j] = v;
       d[j][i] = v;
     }
@@ -123,10 +127,15 @@ function allEqual(d: number[][]): boolean {
   return d.every((row, i) => row.every((x, j) => i === j || Math.abs(x - v) < 1e-12));
 }
 
-/** Scores one tolerance/optimisation setting (both in % of the molecular-weight range). */
+/** Scores one tolerance/optimisation setting (both in %). */
 export function evaluatePoint(ctx: ScanContext, tolerance: number, optimisation: number): ScanPoint {
-  const { method, linkage, cutoff } = ctx.options;
-  const dist = bandDistanceMatrix(method, ctx.bands, (ctx.range * tolerance) / 100, (ctx.range * optimisation) / 100);
+  const { method, linkage, cutoff, mode = 'range', classes } = ctx.options;
+  const absolute = (percent: number) => absoluteTolerance(mode, ctx.lanes, percent);
+  const dist = classes
+    ? classDistances(method, laneClasses(ctx.lanes, absolute(tolerance)).matrix)
+    : ctx.lanes.some((l) => l.uncertain?.length)
+      ? distanceMatrix(method, ctx.lanes, absolute(tolerance), absolute(optimisation))
+      : bandDistanceMatrix(method, ctx.bands, absolute(tolerance), absolute(optimisation));
   const tree: ClusterNode = cluster(dist, linkage);
   const cophenetic = allEqual(dist) ? null : copheneticCorrelation(dist, tree);
   let ari: number | null = null;

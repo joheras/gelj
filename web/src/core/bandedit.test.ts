@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bandProblem,
   bandsInRange,
   clampBand,
   copyBands,
@@ -8,7 +9,9 @@ import {
   nearestBand,
   profilePeaks,
   removeIndices,
+  setBand,
   snapToPeak,
+  stepBand,
   toggleIndex,
   unionIndices,
 } from './bandedit';
@@ -88,5 +91,29 @@ describe('selection helpers', () => {
     expect(nearestBand(bands, 23, 4)).toBe(1);
     expect(nearestBand(bands, 25, 5)).toBe(1);
     expect(nearestBand(bands, 15, 2)).toBe(-1);
+  });
+});
+
+describe('editing bands in a table', () => {
+  it('explains why a position cannot be used', () => {
+    expect(bandProblem([10, 20], 15, 100)).toBeNull();
+    expect(bandProblem([10, 20], 0, 100)).toBeNull();
+    expect(bandProblem([10, 20], 99, 100)).toBeNull();
+    for (const y of [NaN, -1, 100, 20]) expect(bandProblem([10, 20], y, 100)).toBeTruthy();
+  });
+
+  it('keeps the bands sorted when one is typed past another', () => {
+    expect(setBand([10, 20, 30], 0, 25)).toEqual({ bands: [20, 25, 30], index: 1 });
+    expect(setBand([10, 20, 30], 1, 21)).toEqual({ bands: [10, 21, 30], index: 1 });
+  });
+
+  it('moves a band without passing its neighbours or leaving the lane', () => {
+    expect(stepBand([10, 20, 30], 1, 1, 100)).toEqual([10, 21, 30]);
+    expect(stepBand([10, 20, 30], 1, 10, 100)).toEqual([10, 29, 30]);
+    expect(stepBand([10, 20, 30], 0, -50, 100)).toEqual([0, 20, 30]);
+    expect(stepBand([10, 20, 30], 2, 500, 100)).toEqual([10, 20, 99]);
+    const tight = [10, 11, 12];
+    expect(stepBand(tight, 1, 1, 100)).toBe(tight);
+    expect(stepBand(tight, 1, -10, 100)).toBe(tight);
   });
 });

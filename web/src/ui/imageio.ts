@@ -123,6 +123,7 @@ export function decodeTiff(buf: ArrayBuffer): GrayImage {
   UTIF.decodeImage(buf, ifd);
   const w = ifd.width;
   const h = ifd.height;
+  if (!(w > 0 && h > 0) || !ifd.data?.length) throw new Error('the TIFF file is damaged or uses an unsupported format');
   const bps = ifd.t258 ? ifd.t258[0] : 1;
   const samples = ifd.t258 ? ifd.t258.length : 1;
   const interp = ifd.t262 ? ifd.t262[0] : 1;

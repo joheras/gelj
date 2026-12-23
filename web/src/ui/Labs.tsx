@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Experiment, Lab } from '../core/types';
+import type { ExperimentInfo, Lab } from '../core/types';
 import { uid } from '../core/uid';
 import { deleteLab, saveLab, setDefaultLabId } from '../storage/db';
 
@@ -91,7 +91,7 @@ export function LabSelect({ labs, value, onChange }: { labs: Lab[]; value: strin
   );
 }
 
-export function LabsPage({ labs, experiments, defaultLabId }: { labs: Lab[]; experiments: Experiment[]; defaultLabId: string | null }) {
+export function LabsPage({ labs, experiments, defaultLabId }: { labs: Lab[]; experiments: ExperimentInfo[]; defaultLabId: string | null }) {
   const [editing, setEditing] = useState<string | 'new' | null>(labs.length ? null : 'new');
   const used = (id: string) => experiments.filter((e) => e.labId === id).length;
 

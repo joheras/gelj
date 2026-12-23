@@ -6,7 +6,7 @@ import { FetchDrive } from './client';
 import { driveEnabled } from './config';
 import { checkShares, describeShare, emptyInbox, markAllSeen, markShares, unseenShares, visibleShares, type InboxState, type SharedFile } from './inbox';
 import { createScheduler, renewalDue, type Scheduler } from './scheduler';
-import { emptyState, isNetworkOrAuthError, pendingChanges, syncOnce, DriveError, type LocalStore, type SyncState } from './sync';
+import { emptyState, isNetworkOrAuthError, hashRecord, pendingChanges, syncOnce, DriveError, type LocalStore, type SyncState } from './sync';
 
 export interface DriveStatus {
   /** Drive is configured in this build. */
@@ -116,7 +116,7 @@ function note(texts: string[]) {
 }
 
 const local: LocalStore = {
-  list: (kind) => syncStore.list(kind),
+  hashes: (kind) => syncStore.hashes(kind, hashRecord),
   get: (kind, id) => syncStore.get(kind, id),
   put: (kind, records) => syncStore.put(kind, records),
   remove: (kind, ids) => syncStore.remove(kind, ids),
@@ -130,6 +130,21 @@ async function token(): Promise<string> {
 }
 
 const drive = new FetchDrive(token);
+
+/** Token whose account was checked to be the one being synchronised. */
+let checkedToken: string | null = null;
+
+/** Google lets the user pick any account when access is renewed: never sync with one other than the chosen one. */
+async function checkAccount(): Promise<void> {
+  const t = currentToken();
+  if (!t || t === checkedToken || !status.account) return;
+  const { email } = await drive.about();
+  if (email !== status.account.email) {
+    dropToken();
+    throw new DriveError(`You signed in as ${email}, but GelJ Web syncs with ${status.account.email}. Sign in with that account, or sign out first to change it.`, 409);
+  }
+  checkedToken = t;
+}
 
 function setInbox(s: InboxState) {
   inbox = s;
@@ -203,6 +218,7 @@ async function runSync(): Promise<void> {
     set({ phase: 'syncing', error: null });
     let progressed = false;
     try {
+      await checkAccount();
       const res = await syncOnce(local, drive, syncState, (s) => {
         syncState = s;
         save(STATE_KEY, s);
@@ -308,6 +324,10 @@ export async function signIn(): Promise<void> {
     await requestToken({ consent: !status.account });
     const account = await drive.about();
     if (syncState.account !== account.email) {
+      if (syncState.account && !window.confirm(`The data in this browser was synchronised with ${syncState.account}. If you continue, all of it, including that person's experiments, is also copied to the Google Drive of ${account.email}. Continue?`)) {
+        dropToken();
+        throw new Error('Sync was not turned on.');
+      }
       // Another Google account: its Drive has nothing in common with the previous one.
       syncState = emptyState(account.email);
       save(STATE_KEY, syncState);
@@ -340,16 +360,17 @@ export async function syncNow(): Promise<void> {
 
 /**
  * Turns sync off and revokes GelJ Web's access to Drive. Local data and the files in Drive are kept; signing
- * in again with the same account resumes where it stopped.
+ * in again with the same account resumes where it stopped. False if the access could not be revoked.
  */
-export async function signOut(): Promise<void> {
+export async function signOut(): Promise<boolean> {
   stopWatching?.();
-  await revokeToken();
+  const revoked = await revokeToken();
   set({ on: false, account: null, phase: 'idle', pending: 0, error: null });
   savePrefs();
   // The account's inbox marks stay saved, so its shares are not announced again after signing in.
   inbox = emptyInbox();
   set({ shares: [], unseenShares: 0 });
+  return revoked;
 }
 
 /** The user opened the list of shared experiments: they are no longer counted as new. */

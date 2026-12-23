@@ -124,7 +124,9 @@ describe('bootstrap', () => {
       return find(n.left, a, b) ?? find(n.right, a, b);
     };
     const pair = find(tree, 0, 1)!;
-    expect(support.get(pair)).toBe(100); // identical lanes always cluster together
+    // Identical lanes always join first, but in the replicates without the band that tells them from a third lane
+    // the three are tied and the pair is not a group of its own.
+    expect(support.get(pair)).toBeGreaterThanOrEqual(80);
     expect(support.get(tree)).toBe(100); // the root contains every lane
     for (const v of support.values()) expect(v).toBeGreaterThanOrEqual(0);
     const again = new Bootstrap(tree, 'Dice', 'UPGMA', bootstrapData('Dice', m.matrix, []), 42);

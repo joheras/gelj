@@ -1,0 +1,44 @@
+cff-version: 1.2.0
+message: If you use GelJ or GelJ Web in your research, please cite the article below and give the version you used.
+title: GelJ
+type: software
+authors:
+  - given-names: Jónathan
+    family-names: Heras
+  - given-names: César
+    family-names: Domínguez
+  - given-names: Eloy
+    family-names: Mata
+  - given-names: Vico
+    family-names: Pascual
+  - given-names: Carmen
+    family-names: Lozano
+  - given-names: Carmen
+    family-names: Torres
+  - given-names: Myriam
+    family-names: Zarazaga
+repository-code: https://github.com/joheras/gelj
+url: https://joheras.github.io/gelj/
+preferred-citation:
+  type: article
+  title: GelJ – a tool for analyzing DNA fingerprint gel images
+  authors:
+    - given-names: Jónathan
+      family-names: Heras
+    - given-names: César
+      family-names: Domínguez
+    - given-names: Eloy
+      family-names: Mata
+    - given-names: Vico
+      family-names: Pascual
+    - given-names: Carmen
+      family-names: Lozano
+    - given-names: Carmen
+      family-names: Torres
+    - given-names: Myriam
+      family-names: Zarazaga
+  journal: BMC Bioinformatics
+  volume: 16
+  start: 270
+  year: 2015
+  doi: 10.1186/s12859-015-0703-0
