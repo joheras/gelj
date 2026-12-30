@@ -37,6 +37,8 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
   - **Typing summary**: number of types and Simpson's index of diversity (Hunter & Gaston), with its 95% interval (Grundmann et
     al.), at several cut-offs; each isolate counts once when a field identifies its replicate lanes. A replicate table gives the
     similarity between the lanes of each isolate and the highest cut-off that keeps them together. Exported as CSV and in the report.
+  - **Agreement with another typing** (MLST, serotype or any lane field) at the cut-off: adjusted Rand index, Wallace and adjusted
+    Wallace coefficients in both directions with jackknife 95% intervals (Severiano et al.), and the cross table. Exported as CSV.
   - **Editable colours**: palette presets (default, colour-blind safe Okabe–Ito, greyscale for print), base colours (branches,
     band ticks, node and bootstrap values, cut-off line) and one colour per cluster, saved with the comparison and used in the
     SVG/PNG exports and the report.

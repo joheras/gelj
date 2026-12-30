@@ -133,3 +133,32 @@ test('imports isolate data and draws it next to the dendrogram', async ({ page }
   await button(page, 'Report').click();
   await expect(page.locator('.report-dendrogram svg')).toContainText('Meropenem');
 });
+
+test('measures the agreement of the clusters with the MLST', async ({ page }) => {
+  await analyseSampleGel(page, 'My gel');
+  await page.getByRole('navigation').getByRole('button', { name: 'Compare' }).click();
+  await page.getByLabel('Search experiments').fill('My gel');
+  await page.keyboard.press('Escape'); // The list of experiments covers the button.
+  await button(page, /^Select 6 matching lanes/).click();
+  await button(page, 'Compare').and(page.locator('.primary')).click();
+  await page.getByText('Susceptibility and genes').click();
+  await button(page, 'Import isolate data…').click();
+  const dialog = page.getByRole('dialog', { name: 'Import isolate data' });
+  await button(dialog, 'Try with a sample table').click();
+  await button(dialog, /^Import \d+ values$/).click();
+  await expect(dialog).toBeHidden();
+
+  await button(page, 'Typing').click();
+  await page.getByRole('combobox', { name: /^Compare the gel clusters with/ }).selectOption('MLST');
+  await expect(page.getByText('Set a cut-off above to define the clusters.')).toBeVisible();
+  await button(page, 'Use the cut-off 95%').click();
+  // One cluster, lanes 2 and 3, both ST131; lanes 4 and 6 are ST10 but have different bands.
+  await expect(page.getByText('6 isolates compared at the cut-off 95%')).toBeVisible();
+  await expect(page.getByText('Two isolates of the same gel cluster have a 100.0% probability of having the same MLST; by chance alone it would be 13.3%.')).toBeVisible();
+  // One pair of the two; by chance 1/15: (1/2 − 1/15) / (14/15) = 13/28.
+  await expect(page.getByRole('row').filter({ hasText: 'MLST → gel clusters' })).toContainText('0.464');
+
+  const download = page.waitForEvent('download');
+  await button(page, 'Cross table CSV').click();
+  expect(await readFile(await (await download).path(), 'utf8')).toContain('"Gel cluster / MLST","ST10","ST11","ST69","ST131"');
+});
