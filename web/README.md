@@ -48,6 +48,8 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
     the report. They are lane fields, typed or imported from a table with one row per isolate (`src/core/isolatedata.ts`, sample in
     `public/samples/isolate-data.csv`), joined by strain number, lane name or any field. Breakpoints are not applied.
   - **iTOL export**: ZIP with the tree (Newick), labels, clusters, colour strips, susceptibilities and genes as iTOL annotation files.
+  - **R export**: ZIP with the tree, metadata, distances, band matrix and panel as tables with common identifiers, and a script that
+    reads and draws them with ggtree and ape if installed, or base R (`src/core/rexport.ts`).
   - **Bootstrap** support of the branches (band classes or blocks of the profile resampled with replacement),
     shown on the dendrogram and written in the Newick export.
   - **Band tolerance** as a percentage of the lane length (default for lanes with the same marker, 1.5%), of the weight of

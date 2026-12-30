@@ -179,6 +179,11 @@ export function HelpPage() {
               leave your computer when you upload them.
             </li>
             <li>
+              <b>R</b> — this button downloads a ZIP with the tree, the metadata, the distances, the bands and the panel as tables, and a script,{' '}
+              <i>analysis.R</i>, that reads them and draws the dendrogram. It installs nothing: it uses ggtree and ape if you have them, and base R
+              if not. The tables have the values exactly as they are here, so open them in R, or import them as text in a spreadsheet.
+            </li>
+            <li>
               <b>Colours</b> — open <i>Colours</i> above the dendrogram to pick a palette (default, colour-blind safe, or greyscale for
               black-and-white printing), change the colour of the branches, band ticks, node values, bootstrap values and cut-off line, and
               give each cluster of the current cut-off its own colour (clusters are identified by their number). <i>Reset</i> restores the
