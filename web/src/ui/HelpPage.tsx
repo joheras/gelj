@@ -178,6 +178,13 @@ export function HelpPage() {
               interpreted: GelJ Web does not apply EUCAST or CLSI breakpoints to zones or MICs. An empty cell means not tested.
             </li>
             <li>
+              <b>Results of AMRFinderPlus, ABRicate or ResFinder</b> — the same dialog reads their tab-separated files, several at once, all of one
+              tool and database. Every reported hit is a present gene, also the partial ones, with the name given by the tool. A gene that is not
+              reported is absent (0) only in the isolates of those files; the other lanes are left empty. The isolate is the name given with{' '}
+              <code>--name</code> (AMRFinderPlus), the sequence file (ABRicate) or else the results file: rename <code>ResFinder_results_tab.txt</code>{' '}
+              with the name of the isolate. Load only files made with the same versions, thresholds and options.
+            </li>
+            <li>
               <b>Resistance</b> — this tab counts, for each drug and gene of the panel, the isolates that are resistant or carry it, overall and in each
               cluster of the cut-off, and gives the MAR index of every isolate. Fisher&apos;s exact test says whether the results change with the cluster;
               its p-values are exploratory. I is never counted as resistant, and what was not tested is not counted.

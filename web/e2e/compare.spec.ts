@@ -212,3 +212,34 @@ test('measures the agreement of the clusters with the MLST', async ({ page }) =>
   await button(page, 'Cross table CSV').click();
   expect(await readFile(await (await download).path(), 'utf8')).toContain('"Gel cluster / MLST","ST10","ST11","ST69","ST131"');
 });
+
+test('imports the results of a gene tool from several files', async ({ page }) => {
+  await analyseSampleGel(page, 'My gel');
+  await page.getByRole('navigation').getByRole('button', { name: 'Compare' }).click();
+  await page.getByLabel('Search experiments').fill('My gel');
+  await page.keyboard.press('Escape'); // The list of experiments covers the button.
+  await button(page, /^Select 6 matching lanes/).click();
+  await button(page, 'Compare').and(page.locator('.primary')).click();
+  await page.getByText('Susceptibility and genes').click();
+  await button(page, 'Import isolate data…').click();
+  const dialog = page.getByRole('dialog', { name: 'Import isolate data' });
+
+  // ABRicate reports of three isolates, the last one without hits.
+  const header = '#FILE\tSEQUENCE\tSTART\tEND\tSTRAND\tGENE\tCOVERAGE\tCOVERAGE_MAP\tGAPS\t%COVERAGE\t%IDENTITY\tDATABASE\tACCESSION\tPRODUCT\tRESISTANCE\n';
+  const hit = (lane: string, gene: string, coverage: string) => `asm/${lane}.fna\tc1\t1\t9\t+\t${gene}\t1-9/9\t===\t0/0\t${coverage}\t99.00\tncbi\tX1\tn/a\t\n`;
+  const file = (name: string, text: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(header + text) });
+  await dialog.getByLabel('Table of isolates').setInputFiles([
+    file('a.tab', hit('Lane 2', 'blaTEM-1', '100.00')),
+    file('b.tab', hit('Lane 3', 'tet(A)', '91.20')),
+    file('Lane 7.tab', ''),
+  ]);
+  await expect(dialog.getByText('ABRicate with the database ncbi')).toBeVisible();
+  await expect(dialog.getByText('2 hits, 1 below 100% coverage')).toBeVisible();
+  await expect(dialog.getByText('3 of 6 lanes found in the table.')).toBeVisible();
+  await button(dialog, 'Import 6 values').click();
+  await expect(dialog).toBeHidden();
+  const svg = page.locator('.dendro-wrap svg');
+  await expect(svg).toContainText('blaTEM-1');
+  // The lanes of the other three isolates are not analysed, not absent.
+  await expect(svg).toContainText('no value');
+});

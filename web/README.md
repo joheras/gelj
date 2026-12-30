@@ -49,6 +49,9 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
   - **Susceptibility and gene panel**: S/I/R results and presence/absence of genes drawn next to the dendrogram, in the exports and
     the report. They are lane fields, typed or imported from a table with one row per isolate (`src/core/isolatedata.ts`, sample in
     `public/samples/isolate-data.csv`), joined by strain number, lane name or any field. Breakpoints are not applied.
+  - **Results of gene tools**: the same dialog reads AMRFinderPlus, ABRicate (hits or `--summary`) and `ResFinder_results_tab.txt`, several
+    files at once, as one gene column (1/0) per reported name (`src/core/amrtables.ts`). One tool and database per import; an isolate that was
+    not analysed is left empty, not absent.
   - **Resistance by cluster**: isolates resistant or with each gene, of those tested, overall and per cluster; MAR index of each isolate;
     and Fisher's exact test of each column against the cluster, with Benjamini–Hochberg adjustment (`src/core/resistance.ts`).
   - **iTOL export**: ZIP with the tree (Newick), labels, clusters, colour strips, susceptibilities and genes as iTOL annotation files.

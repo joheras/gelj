@@ -1,0 +1,5 @@
+#FILE	SEQUENCE	START	END	STRAND	GENE	COVERAGE	COVERAGE_MAP	GAPS	%COVERAGE	%IDENTITY	DATABASE	ACCESSION	PRODUCT	RESISTANCE
+asm/ISO1.fna.gz	contig1	101	961	+	blaTEM-1	1-861/861	===============	0/0	100.00	99.88	ncbi	NG_000001.1	class A "broad-spectrum beta-lactamase TEM-1	BETA-LACTAM
+asm/ISO1.fna.gz	contig1	101	961	+	aac(6')-Ib	1-861/861	===============	0/0	92.31	99.88	ncbi	NG_000001.1	aminoglycoside 6'-N-acetyltransferase	AMINOGLYCOSIDE
+asm/ISO1.fna.gz	contig1	101	961	+	blaTEM-1	1-861/861	===============	0/0	85.02	99.88	ncbi	NG_000001.1	n/a	
+asm/ISO2.v1.fasta	contig1	101	961	+	tet(A)	1-861/861	===============	0/0	100.00	99.88	ncbi	NG_000001.1	n/a	
