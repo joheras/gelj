@@ -44,7 +44,7 @@ export function AppStatus() {
 }
 
 /** Offline use, installation and storage state, for the Help page. */
-export function OfflineCard() {
+export function OfflineStatus() {
   const pwa = usePwa();
   const [info, setInfo] = useState<StorageInfo | null>(null);
   const [asked, setAsked] = useState(false);
@@ -61,9 +61,8 @@ export function OfflineCard() {
   };
 
   return (
-    <div className="card">
-      <h3>Offline use and storage</h3>
-      <p>
+    <div>
+      <p style={{ marginTop: 0 }}>
         GelJ Web can be installed as an app and works without a network connection: after the first visit all of its files are kept by the
         browser. Use <i>Install app</i> in the top bar (Chrome, Edge) or your browser&apos;s <i>Install</i> / <i>Add to Home Screen</i> menu
         item. When a new version is published you are asked to <i>Reload</i>; your data is not affected by updates.
@@ -116,7 +115,7 @@ export function OfflineCard() {
       </table>
       <p className="small muted" style={{ marginBottom: 0 }}>
         Without persistent storage the browser may delete the data of rarely used sites when the disk is nearly full. Data is also lost if
-        you clear the site data of this browser, so keep regular JSON backups (<i>Export</i> on the Experiments page).
+        you clear the site data of this browser, so keep regular JSON backups (<i>Export all</i> on the Experiments page).
       </p>
     </div>
   );
