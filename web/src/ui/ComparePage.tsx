@@ -32,6 +32,7 @@ import { groupIsolates, simpsonText, summaryCutoffs, typing } from '../core/typi
 import { isoDate } from '../core/expsearch';
 import { clusterColour, contrastText, DEFAULT_COLOURS, paletteOf, sameColours, type DendroColours } from '../core/palette';
 import { ColourEditor } from './ColourEditor';
+import { ConcordancePanel } from './ConcordancePanel';
 import { calibrationWarning } from './calibrations';
 import { IsolateImport } from './IsolateImport';
 import { ExperimentPicker, type PickerExperiment } from './ExperimentPicker';
@@ -1122,6 +1123,18 @@ export function ComparePage({
                 )
               ) : (
                 <BandTable result={result} cut={cut} colours={colours} />
+              )}
+              {tab === 'typing' && typed && (
+                <ConcordancePanel
+                  isolates={typed.isolates}
+                  groups={cut?.groups ?? null}
+                  cutoff={cut?.label ?? ''}
+                  fields={FIELDS.filter(([k]) => ['mlst', 'genus', 'species', 'country'].includes(k) || extraName(k) !== null)}
+                  isolateField={isolateField}
+                  value={(i, f) => fieldValue(result.entries[i], f)}
+                  names={result.names}
+                  base={base}
+                />
               )}
             </>
           )}

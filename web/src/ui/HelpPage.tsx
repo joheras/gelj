@@ -146,6 +146,13 @@ export function HelpPage() {
               the method only if the isolates are unrelated.
             </li>
             <li>
+              <b>Agreement with another typing</b> — at the end of the <i>Typing</i> tab, choose a field such as MLST or serotype to compare its
+              types with the clusters at the cut-off. The adjusted Rand index measures the overall agreement; the Wallace coefficients, how
+              well each method predicts the other, and the adjusted ones discount what chance alone gives (0 = chance, 1 = always). Each
+              isolate counts once, and an unclustered one is a type of its own. Isolates without a value, or whose lanes disagree, are left
+              out and listed.
+            </li>
+            <li>
               <b>PulseNet settings</b> — this button sets the values with which PulseNet compares PFGE patterns: Dice, UPGMA, and a tolerance
               and an optimisation of 1.5% of the lane length. All the lanes must be normalised with the same marker. The
               optimisation makes the lanes look more alike, so a cut-off chosen without it can join different types: check it with replicates.
