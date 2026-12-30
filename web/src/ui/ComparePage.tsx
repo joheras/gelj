@@ -42,6 +42,7 @@ import { dataURLToGray, downloadBlob, downloadText, grayToPng, safeFilename } fr
 import { OptimisePanel } from './OptimisePanel';
 import { loadStrips } from './strips';
 import { ToleranceField } from './ToleranceField';
+import { ResistancePanel } from './ResistancePanel';
 import { TypingPanel } from './TypingPanel';
 
 type Field = Comparison['fields'][number];
@@ -180,7 +181,7 @@ export function ComparePage({
     });
     return { ...computed, entries: updated, leaves: computed.leaves.map((l, i) => ({ ...l, labels: computed.fields.map((f) => fieldValue(updated[i], f)) })) };
   }, [computed, entries]);
-  const [tab, setTab] = useState<'dendrogram' | 'matrix' | 'bands' | 'typing'>('dendrogram');
+  const [tab, setTab] = useState<'dendrogram' | 'matrix' | 'bands' | 'typing' | 'resistance'>('dendrogram');
   const [stripFields, setStripFields] = useState<Field[]>([]);
   const [panelFields, setPanelFields] = useState<Field[]>([]);
   const [importing, setImporting] = useState(false);
@@ -1029,6 +1030,9 @@ export function ComparePage({
                 <button className={tab === 'typing' ? 'active' : ''} onClick={() => setTab('typing')}>
                   Typing
                 </button>
+                <button className={tab === 'resistance' ? 'active' : ''} onClick={() => setTab('resistance')}>
+                  Resistance
+                </button>
                 <span className="spacer" />
                 {tab === 'dendrogram' ? (
                   <>
@@ -1055,7 +1059,7 @@ export function ComparePage({
                     </button>
                     {!!typed?.replicates.length && <button onClick={exportReplicatesCsv}>Replicates CSV</button>}
                   </>
-                ) : (
+                ) : tab === 'resistance' ? null : (
                   <>
                     <button onClick={exportBandsCsv}>CSV</button>
                     <button onClick={() => downloadText(`${base}-bands.nex`, bandMatrixNexus(result.matching, result.names, result.title), 'text/plain')} title="Binary matrix for PAUP*, SplitsTree, MrBayes…">
@@ -1100,6 +1104,20 @@ export function ComparePage({
                     onIsolateField={setIsolateField}
                     repeatedStrains={typed.repeatedStrains}
                     isolateName={(i) => (isolateField ? fieldValue(result.entries[i], isolateField) : '')}
+                  />
+                )
+              ) : tab === 'resistance' ? (
+                typed && (
+                  <ResistancePanel
+                    columns={drawnPanel}
+                    available={panelChoices.length}
+                    onUseAll={() => setPanelFields(panelChoices.map(([k]) => k))}
+                    isolates={typed.isolates}
+                    groups={cut?.groups ?? null}
+                    names={result.names}
+                    isolateName={(i) => (isolateField ? fieldValue(result.entries[i], isolateField) : '')}
+                    repeatedStrains={typed.repeatedStrains}
+                    base={base}
                   />
                 )
               ) : (

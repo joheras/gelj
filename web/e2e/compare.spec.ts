@@ -133,3 +133,37 @@ test('imports isolate data and draws it next to the dendrogram', async ({ page }
   await button(page, 'Report').click();
   await expect(page.locator('.report-dendrogram svg')).toContainText('Meropenem');
 });
+
+test('counts the resistant isolates overall and by cluster', async ({ page }) => {
+  await analyseSampleGel(page, 'My gel');
+  await page.getByRole('navigation').getByRole('button', { name: 'Compare' }).click();
+  await page.getByLabel('Search experiments').fill('My gel');
+  await page.keyboard.press('Escape'); // The list of experiments covers the button.
+  await button(page, /^Select 6 matching lanes/).click();
+  await button(page, 'Compare').and(page.locator('.primary')).click();
+  await button(page, 'Resistance').click();
+  await expect(page.getByText(/^These lanes have no susceptibilities or genes yet/)).toBeVisible();
+
+  await button(page, 'Dendrogram').click();
+  await page.getByText('Susceptibility and genes').click();
+  await button(page, 'Import isolate data…').click();
+  const dialog = page.getByRole('dialog', { name: 'Import isolate data' });
+  await button(dialog, 'Try with a sample table').click();
+  await button(dialog, /^Import \d+ values$/).click();
+  await expect(dialog).toBeHidden();
+  await button(page, 'Resistance').click();
+  const summary = page.getByRole('table', { name: 'Resistance and genes by cluster' });
+  const row = (name: string) => summary.getByRole('row').filter({ hasText: name });
+  await expect(row('Ampicillin')).toContainText('4/6 (67%)');
+  await expect(row('Ciprofloxacin')).toContainText('2/6 (33%) · 1 I');
+  await expect(row('Meropenem')).toContainText('0/5 (0%)');
+  await expect(page.getByText(/^Turn on the Cut-off above/)).toBeVisible();
+  await expect(page.getByText('2 of the 6 isolates with at least 3 drugs tested')).toBeVisible();
+
+  // Lanes 2 and 3 have the same bands and the other four differ.
+  await page.getByRole('checkbox', { name: 'Cut-off at' }).check();
+  await page.getByLabel('Cut-off', { exact: true }).fill('95');
+  await expect(summary.getByRole('columnheader', { name: /^Cluster \d \(2\)$/ })).toHaveCount(1);
+  await expect(row('Ampicillin')).toContainText('2/2 (100%)');
+  await expect(page.getByText(/^Nothing to test/)).toBeVisible();
+});

@@ -171,6 +171,11 @@ export function HelpPage() {
               interpreted: GelJ Web does not apply EUCAST or CLSI breakpoints to zones or MICs. An empty cell means not tested.
             </li>
             <li>
+              <b>Resistance</b> — this tab counts, for each drug and gene of the panel, the isolates that are resistant or carry it, overall and in each
+              cluster of the cut-off, and gives the MAR index of every isolate. Fisher&apos;s exact test says whether the results change with the cluster;
+              its p-values are exploratory. I is never counted as resistant, and what was not tested is not counted.
+            </li>
+            <li>
               <b>iTOL</b> — this button downloads a ZIP with the tree and its annotations (names, clusters, colour strips, susceptibilities and genes) for{' '}
               <a href="https://itol.embl.de" target="_blank" rel="noreferrer">
                 iTOL
