@@ -1,0 +1,3 @@
+Resistance gene	Identity	Alignment Length/Gene Length	Coverage	Position in reference	Contig	Position in contig	Phenotype	Accession no.
+blaTEM-1B	100.00	861/861	100.0	1..861	contig1	101..961	Amoxicillin, Ampicillin	AY000001
+aph(3'')-Ib	99.75	600/804	74.62686567164179	1..600	contig2	1..600	Streptomycin	AF000001

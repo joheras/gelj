@@ -171,6 +171,13 @@ export function HelpPage() {
               interpreted: GelJ Web does not apply EUCAST or CLSI breakpoints to zones or MICs. An empty cell means not tested.
             </li>
             <li>
+              <b>Results of AMRFinderPlus, ABRicate or ResFinder</b> — the same dialog reads their tab-separated files, several at once, all of one
+              tool and database. Every reported hit is a present gene, also the partial ones, with the name given by the tool. A gene that is not
+              reported is absent (0) only in the isolates of those files; the other lanes are left empty. The isolate is the name given with{' '}
+              <code>--name</code> (AMRFinderPlus), the sequence file (ABRicate) or else the results file: rename <code>ResFinder_results_tab.txt</code>{' '}
+              with the name of the isolate. Load only files made with the same versions, thresholds and options.
+            </li>
+            <li>
               <b>iTOL</b> — this button downloads a ZIP with the tree and its annotations (names, clusters, colour strips, susceptibilities and genes) for{' '}
               <a href="https://itol.embl.de" target="_blank" rel="noreferrer">
                 iTOL

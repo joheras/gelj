@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
-import { parseDelimited } from '../core/bandtable';
+import { amrColumns, amrTable, readAmrFiles, unsureIsolates, type AmrFile, type AmrResults } from '../core/amrtables';
+import { parseDelimited, type ParsedTable } from '../core/bandtable';
 import { applyIsolateData, countChanges, guessJoin, isolateColumns, matchIsolates, type JoinField, type TargetLane } from '../core/isolatedata';
 import { storageErrorMessage, updateExperiments } from '../storage/db';
 import { Dialog } from './Dialog';
@@ -23,48 +24,63 @@ interface Props {
 /** Imports a table with one row per isolate into the lanes of a comparison. */
 export function IsolateImport({ lanes, fields, onDone, onClose }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
-  const [loaded, setLoaded] = useState<{ file: string; text: string } | null>(null);
+  const [loaded, setLoaded] = useState<{ file: string; table: ParsedTable; amr: AmrResults | null } | null>(null);
   const [column, setColumn] = useState(0);
   const [field, setField] = useState<JoinField>('strain');
   const [excluded, setExcluded] = useState<Set<number>>(new Set());
+  /** Every file of a gene tool was run with the same options, so what it does not report is absent. */
+  const [sameOptions, setSameOptions] = useState(false);
   const [replace, setReplace] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const table = useMemo(() => (loaded ? parseDelimited(loaded.text) : null), [loaded]);
-  const columns = useMemo(() => (table ? isolateColumns(table, column) : []), [table, column]);
+  const table = useMemo(() => (loaded?.amr ? amrTable(loaded.amr, sameOptions) : (loaded?.table ?? null)), [loaded, sameOptions]);
+  const amr = loaded?.amr ?? null;
+  const columns = useMemo(() => (!table ? [] : amr ? amrColumns(table) : isolateColumns(table, column)), [table, amr, column]);
   const match = useMemo(() => (table ? matchIsolates(table, column, lanes, field) : null), [table, column, lanes, field]);
   const used = useMemo(() => columns.filter((c) => c.target && !excluded.has(c.index)), [columns, excluded]);
   const changes = useMemo(() => (match ? countChanges(lanes, match.rows, used) : { added: 0, different: 0 }), [lanes, match, used]);
 
-  const load = (file: string, text: string) => {
+  const load = (files: AmrFile[]) => {
     setError(null);
-    const t = parseDelimited(text);
+    const amr = readAmrFiles(files);
+    if (!amr && files.length > 1) throw new Error('Only the results of AMRFinderPlus, ABRicate or ResFinder can be several files. Choose one table of isolates.');
+    const file = files.length > 1 ? `${files.length} files` : files[0].file;
+    const t = amr ? amrTable(amr, false) : parseDelimited(files[0].text);
     if (t.rows.length < 2 || t.rows[0].length < 2) {
       setError(`${file} needs a row of headers, one row per isolate and at least two columns.`);
       return;
     }
-    const join = guessJoin(t, lanes, fields.map(([k]) => k));
-    setLoaded({ file, text });
+    // In the results of a tool only the first column names the isolates: a lane "1" is not the 1 of a gene.
+    const join = guessJoin(amr ? { ...t, rows: t.rows.map((r) => [r[0]]) } : t, lanes, fields.map(([k]) => k));
+    setLoaded({ file, table: t, amr });
     setColumn(join.column);
     setField(join.field);
     setExcluded(new Set());
+    setSameOptions(false);
     setReplace(false);
   };
 
-  const open = async (file: string, read: () => Promise<string>) => {
+  const open = async (names: string[], read: () => Promise<string[]>) => {
+    let texts: string[];
     try {
-      load(file, await read());
+      texts = await read();
     } catch (e) {
-      setError(`Could not read ${file}: ${(e as Error).message}`);
+      setError(`Could not read ${someOf(names)}: ${(e as Error).message}`);
+      return;
+    }
+    try {
+      load(names.map((file, i) => ({ file, text: texts[i] })));
+    } catch (e) {
+      setError((e as Error).message);
     }
   };
 
   const openSample = () =>
-    open(SAMPLE, async () => {
+    open([SAMPLE], async () => {
       const res = await fetch(`${import.meta.env.BASE_URL}samples/${SAMPLE}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.text();
+      return [await res.text()];
     });
 
   const save = async () => {
@@ -91,16 +107,35 @@ export function IsolateImport({ lanes, fields, onDone, onClose }: Props) {
     }
   };
 
+  /** The kinds of gene that the tool tells apart, with their columns. */
+  const types = useMemo(() => {
+    const out = new Map<string, number[]>();
+    amr?.genes.forEach((g, i) => g.type && out.set(g.type, [...(out.get(g.type) ?? []), i + 1]));
+    return [...out];
+  }, [amr]);
+  const unsure = useMemo(() => (amr ? unsureIsolates(amr) : null), [amr]);
+  const left = amr ? columns.filter((c) => c.problem) : [];
+  const exclude = (indexes: number[], out: boolean) =>
+    setExcluded((s) => {
+      const n = new Set(s);
+      for (const i of indexes) {
+        if (out) n.add(i);
+        else n.delete(i);
+      }
+      return n;
+    });
+
   const total = changes.added + (replace ? changes.different : 0);
   return (
     <Dialog title="Import isolate data" onClose={onClose} busy={saving} style={{ width: 'min(720px, 94vw)' }}>
       <p className="small muted" style={{ margin: 0 }}>
         A CSV or text table with one row per isolate: susceptibilities already interpreted as S, I or R, genes as 1/0 or +/−, MLST, source…
-        From Excel, save the sheet as CSV. The file is read in your browser and is not uploaded.
+        From Excel, save the sheet as CSV. Or the results of AMRFinderPlus, ABRicate or ResFinder, one or several files of the same tool. The files
+        are read in your browser and are not uploaded.
       </p>
       <div className="row">
         <button onClick={() => fileRef.current?.click()} disabled={saving}>
-          Choose file…
+          Choose files…
         </button>
         <button className="link" onClick={openSample} disabled={saving}>
           Try with a sample table
@@ -109,13 +144,14 @@ export function IsolateImport({ lanes, fields, onDone, onClose }: Props) {
         <input
           ref={fileRef}
           type="file"
-          accept=".csv,.tsv,.txt,text/csv,text/plain"
+          multiple
+          accept=".csv,.tsv,.tab,.txt,text/csv,text/plain"
           aria-label="Table of isolates"
           style={{ display: 'none' }}
           onChange={(e) => {
-            const f = e.target.files?.[0];
+            const files = [...(e.target.files ?? [])];
             e.target.value = '';
-            if (f) void open(f.name, () => f.text());
+            if (files.length) void open(files.map((f) => f.name), () => Promise.all(files.map((f) => f.text())));
           }}
         />
       </div>
@@ -126,19 +162,41 @@ export function IsolateImport({ lanes, fields, onDone, onClose }: Props) {
       )}
       {table && match && (
         <>
+          {amr && (
+            <div className="small">
+              <div>
+                Format: <b>{amr.format}</b>, {plural(amr.isolates.length, 'isolate')} and {plural(amr.genes.length, 'gene or mutation', 'genes and mutations')}.
+              </div>
+              {amr.hits && (
+                <div>
+                  {plural(amr.hits.total, 'hit')}, {amr.hits.partial} below 100% coverage
+                  {amr.hits.noCoverage > 0 && `, ${amr.hits.noCoverage} without coverage`}
+                  {amr.hits.stops > 0 && `, ${amr.hits.stops} with an internal stop codon`}. All count as present, as the tool reports them.
+                </div>
+              )}
+              {left.length > 0 && <div>Cannot be imported: {left.map((c) => `${c.header} (${c.problem})`).join('; ')}</div>}
+              {amr.notes.map((n) => (
+                <div className="muted" key={n}>
+                  {n}
+                </div>
+              ))}
+            </div>
+          )}
           <div className="row">
+            {!amr && (
+              <label>
+                Isolates are in column{' '}
+                <select value={column} onChange={(e) => setColumn(Number(e.target.value))}>
+                  {table.rows[0].map((h, i) => (
+                    <option key={i} value={i}>
+                      {h || `Column ${i + 1}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label>
-              Isolates are in column{' '}
-              <select value={column} onChange={(e) => setColumn(Number(e.target.value))}>
-                {table.rows[0].map((h, i) => (
-                  <option key={i} value={i}>
-                    {h || `Column ${i + 1}`}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              and match the lane field{' '}
+              {amr ? 'Isolates match the lane field' : 'and match the lane field'}{' '}
               <select value={field} onChange={(e) => setField(e.target.value as JoinField)}>
                 {fields.map(([k, l]) => (
                   <option key={k} value={k}>
@@ -158,10 +216,31 @@ export function IsolateImport({ lanes, fields, onDone, onClose }: Props) {
               <div>The same row goes to lanes of different experiments: {someOf(match.shared)}. Check that they are the same isolate, or match by strain number.</div>
             )}
           </div>
+          {unsure && unsure.isolates.length > 0 && (
+            <label className="check small">
+              <input type="checkbox" checked={sameOptions} onChange={(e) => setSameOptions(e.target.checked)} />
+              <span>
+                All the isolates were analysed with {unsure.options.join(', ')}. Otherwise, what needs these options is left empty, not absent, in the
+                isolates without such hits: {someOf(unsure.isolates)}
+              </span>
+            </label>
+          )}
           <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
             <legend className="small" style={{ fontWeight: 600 }}>
               Columns to import
             </legend>
+            {types.length > 1 && (
+              <div className="row">
+                {types.map(([type, indexes]) => (
+                  <label className="check small" key={type}>
+                    <input type="checkbox" checked={indexes.some((i) => !excluded.has(i))} onChange={(e) => exclude(indexes, !e.target.checked)} />
+                    <b>
+                      {type} ({indexes.length})
+                    </b>
+                  </label>
+                ))}
+              </div>
+            )}
             <div className="row" style={{ maxHeight: 200, overflow: 'auto' }}>
               {columns.map((c) => (
                 <label className="check small" key={c.index} title={c.problem ?? undefined}>
@@ -169,14 +248,7 @@ export function IsolateImport({ lanes, fields, onDone, onClose }: Props) {
                     type="checkbox"
                     disabled={!c.target}
                     checked={!!c.target && !excluded.has(c.index)}
-                    onChange={(e) =>
-                      setExcluded((s) => {
-                        const n = new Set(s);
-                        if (e.target.checked) n.delete(c.index);
-                        else n.add(c.index);
-                        return n;
-                      })
-                    }
+                    onChange={(e) => exclude([c.index], !e.target.checked)}
                   />
                   {c.header}
                   <span className="muted">{c.problem ? ` (${c.problem})` : c.kind ? ` (${KINDS[c.kind]})` : ''}</span>
