@@ -141,3 +141,11 @@ describe('CSV', () => {
     expect(crossTableCsv(c.table, 'MLST')).toBe('"Gel cluster / MLST","x","y","z"\n"1",2,1,0\n"2",0,2,0\n"3",0,0,1');
   });
 });
+
+describe('missing results', () => {
+  it('never takes "ND", "NA" or a dash for a type', () => {
+    const t = typedIsolates([[0], [1], [2], [3], [4]], [1, 1, 2, 2, 3], ['ND', 'n/a', '-', '', 'ST10']);
+    expect(t.missing).toHaveLength(4);
+    expect(t.values).toEqual(['ST10']);
+  });
+});

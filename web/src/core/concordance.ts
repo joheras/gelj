@@ -2,6 +2,7 @@
 // the gel at a cut-off and the types held in a lane field (MLST, serotype…).
 import { csvCell } from './csv';
 import { adjustedRandIndex } from './optimise';
+import { panelState } from './panel';
 import { simpson } from './typing';
 
 export interface Wallace {
@@ -145,7 +146,8 @@ export function typedIsolates(isolates: number[][], groups: number[], values: st
     const found = new Set<string>();
     for (const i of lanes) {
       const v = values[i].trim();
-      if (!v) continue;
+      // "ND", "NA" or a dash is a missing result, as in the panel: as a type, it would group unrelated isolates.
+      if (panelState(v, 'sir') === null) continue;
       const k = v.toLowerCase();
       if (!spelling.has(k)) spelling.set(k, v);
       found.add(k);
