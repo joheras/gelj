@@ -6,6 +6,8 @@ import { cluster, copheneticCorrelation, dependsOnOrder, leafOrder, LINKAGES, to
 import { rotate90 } from '../core/image';
 import { itolFiles } from '../core/itol';
 import { metaStrip, type MetaStrip } from '../core/metastrips';
+import { panelColours, panelColumns, panelKind } from '../core/panel';
+import type { JoinField, TargetLane } from '../core/isolatedata';
 import { writeZip } from '../core/zip';
 import { extraFieldsOf, extraKey, extraName, extraValue, laneSearchText } from '../core/lanefields';
 import { distanceMatrix, firmBands, isBandBased, isCoefficient, SIMILARITY_METHODS } from '../core/similarity';
@@ -31,6 +33,7 @@ import { isoDate } from '../core/expsearch';
 import { clusterColour, contrastText, DEFAULT_COLOURS, paletteOf, sameColours, type DendroColours } from '../core/palette';
 import { ColourEditor } from './ColourEditor';
 import { calibrationWarning } from './calibrations';
+import { IsolateImport } from './IsolateImport';
 import { ExperimentPicker, type PickerExperiment } from './ExperimentPicker';
 import { Dendrogram, type DendroCut, type DendroLeaf } from './Dendrogram';
 import { svgToPngBlob, svgToString } from './svgexport';
@@ -166,9 +169,22 @@ export function ComparePage({
   const [fields, setFields] = useState<Field[]>(['lane', 'experiment', 'strain']);
   const [showValues, setShowValues] = useState(false);
   const [fitWidth, setFitWidth] = useState(true);
-  const [result, setResult] = useState<Result | null>(null);
+  const [computed, setResult] = useState<Result | null>(null);
+  /** The comparison computed, with the metadata that its lanes have now: they may be imported or edited afterwards. */
+  const result = useMemo(() => {
+    if (!computed) return null;
+    const now = new Map(entries.map((e) => [e.key, e.lane]));
+    const updated = computed.entries.map((e) => {
+      const lane = now.get(e.key);
+      return lane ? { ...e, lane: { ...e.lane, meta: lane.meta, extra: lane.extra } } : e;
+    });
+    return { ...computed, entries: updated, leaves: computed.leaves.map((l, i) => ({ ...l, labels: computed.fields.map((f) => fieldValue(updated[i], f)) })) };
+  }, [computed, entries]);
   const [tab, setTab] = useState<'dendrogram' | 'matrix' | 'bands' | 'typing'>('dendrogram');
   const [stripFields, setStripFields] = useState<Field[]>([]);
+  const [panelFields, setPanelFields] = useState<Field[]>([]);
+  const [importing, setImporting] = useState(false);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
   const [isolateField, setIsolateField] = useState<Field | null>(null);
   const [cutOn, setCutOn] = useState(false);
   const [cutoff, setCutoff] = useState(80);
@@ -189,9 +205,9 @@ export function ComparePage({
   /** On medium and small screens the result is below the settings: show it when it is computed. */
   useEffect(() => {
     const card = resultRef.current;
-    if (!result || !card || !card.offsetParent) return;
+    if (!computed || !card || !card.offsetParent) return;
     if (card.getBoundingClientRect().top > window.innerHeight * 0.6) card.scrollIntoView({ block: 'start' });
-  }, [result]);
+  }, [computed]);
 
   useEffect(() => {
     const load = () => void listComparisons().then(setSaved, () => {});
@@ -364,6 +380,8 @@ export function ComparePage({
     setColours(c.colours ?? DEFAULT_COLOURS);
     setIsolateField(c.isolateField ?? null);
     setStripFields(c.strips ?? []);
+    setPanelFields(c.panel ?? []);
+    setImportMessage(null);
     setOpened(c);
     run(old);
   };
@@ -395,6 +413,7 @@ export function ComparePage({
       cutoff: cutOn ? cutoff : null,
       ...(isolateField ? { isolateField } : {}),
       ...(stripFields.length ? { strips: stripFields } : {}),
+      ...(panelFields.length ? { panel: panelFields } : {}),
       ...(sameColours(colours, DEFAULT_COLOURS) ? {} : { colours }),
     };
     await saveComparison(c);
@@ -447,6 +466,21 @@ export function ComparePage({
   }, [result, stripFields, colours, FIELDS]);
   const drawnStrips = useMemo(() => strips.map((s) => s.strip), [strips]);
 
+  /** Fields that the panel can draw, and those chosen. Names are matched ignoring case, as everywhere. */
+  const panelChoices = useMemo(
+    () => (result ? FIELDS.filter(([k]) => extraName(k) !== null && panelKind(result.entries.map((e) => fieldValue(e, k))) !== null) : []),
+    [result, FIELDS],
+  );
+  const inPanel = (k: Field) => panelFields.some((f) => f.toLowerCase() === k.toLowerCase());
+  const drawnPanel = useMemo(() => {
+    const chosen = new Set(panelFields.map((f) => f.toLowerCase()));
+    return result ? panelColumns(panelChoices.filter(([k]) => chosen.has(k.toLowerCase())).map(([k, header]) => ({ header, values: result.entries.map((e) => fieldValue(e, k)) }))) : [];
+  }, [result, panelChoices, panelFields]);
+  const importLanes = useMemo<TargetLane[]>(
+    () => (result ? result.entries.filter((e) => !e.lane.isReference).map((e) => ({ key: e.key, experimentId: e.exp.id, lane: e.lane })) : []),
+    [result],
+  );
+
   const exportItol = () => {
     if (!result) return;
     const all = [...strips];
@@ -460,7 +494,7 @@ export function ComparePage({
       };
       all.unshift({ strip: clusters, values: cut.groups.map((g) => `Cluster ${g}`) });
     }
-    const files = itolFiles({ tree: result.tree, names: result.names, support: support ?? undefined, strips: all });
+    const files = itolFiles({ tree: result.tree, names: result.names, support: support ?? undefined, strips: all, panel: { columns: drawnPanel, colours: panelColours(paletteOf(colours) === 'greyscale') } });
     const encoder = new TextEncoder();
     downloadBlob(`${base}-itol.zip`, new Blob([writeZip(files.map((f) => ({ path: f.name, bytes: encoder.encode(f.text) })))], { type: 'application/zip' }));
   };
@@ -559,6 +593,7 @@ export function ComparePage({
         markers={markers}
         colours={colours}
         strips={drawnStrips}
+        panel={drawnPanel}
         extraSettings={
           result.optimisation > 0
             ? [['Optimisation', `Lanes may shift by up to ${toleranceText(result.toleranceMode, result.optimisationPercent, result.optimisation)} before their bands are matched`]]
@@ -921,6 +956,66 @@ export function ComparePage({
                   </div>
                 </details>
               )}
+              {tab === 'dendrogram' && (
+                <details className="small">
+                  <summary>Susceptibility and genes{drawnPanel.length ? ` · ${drawnPanel.length} column${drawnPanel.length === 1 ? '' : 's'}` : ''}</summary>
+                  <div className="row" style={{ marginTop: 6 }}>
+                    <button
+                      onClick={() => {
+                        setImportMessage(null);
+                        setImporting(true);
+                      }}
+                    >
+                      Import isolate data…
+                    </button>
+                    {panelChoices.length > 0 && (
+                      <>
+                        <button className="link" onClick={() => setPanelFields(panelChoices.map(([k]) => k))}>
+                          All
+                        </button>
+                        <button className="link" onClick={() => setPanelFields([])}>
+                          None
+                        </button>
+                      </>
+                    )}
+                    {importMessage && (
+                      <span className="muted" role="status">
+                        {importMessage}
+                      </span>
+                    )}
+                  </div>
+                  {panelChoices.length ? (
+                    <div className="row" style={{ marginTop: 6 }} role="group" aria-label="Fields drawn in the panel">
+                      {panelChoices.map(([k, l]) => (
+                        <label className="check" key={k}>
+                          <input
+                            type="checkbox"
+                            checked={inPanel(k)}
+                            onChange={(e) => setPanelFields((f) => (e.target.checked ? [...f, k] : f.filter((x) => x.toLowerCase() !== k.toLowerCase())))}
+                          />
+                          {l}
+                        </label>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="muted" style={{ margin: '6px 0 0' }}>
+                      These lanes have no fields with S/I/R or present/absent values yet.
+                    </p>
+                  )}
+                </details>
+              )}
+              {importing && (
+                <IsolateImport
+                  lanes={importLanes}
+                  fields={isolateFields as [JoinField, string][]}
+                  onClose={() => setImporting(false)}
+                  onDone={(message, names) => {
+                    setImporting(false);
+                    setImportMessage(message);
+                    setPanelFields((f) => [...f, ...names.map(extraKey).filter((k) => !f.some((x) => x.toLowerCase() === k.toLowerCase()))]);
+                  }}
+                />
+              )}
               <div className="result-tabs">
                 <button className={tab === 'dendrogram' ? 'active' : ''} onClick={() => setTab('dendrogram')}>
                   Dendrogram
@@ -946,7 +1041,7 @@ export function ComparePage({
                     <button onClick={() => downloadText(`${base}.nwk`, `[${result.title.replace(/[[\]]/g, '')}]${toNewick(result.tree, result.names, support ?? undefined)}`, 'text/plain')}>
                       Newick
                     </button>
-                    <button onClick={exportItol} title="ZIP with the tree, the names, the clusters and the colour strips, to upload to itol.embl.de">
+                    <button onClick={exportItol} title="ZIP with the tree, the names, the clusters, the colour strips and the panel, to upload to itol.embl.de">
                       iTOL
                     </button>
                     {cut && <button onClick={exportClustersCsv}>Clusters CSV</button>}
@@ -984,6 +1079,7 @@ export function ComparePage({
                     support={support}
                     colours={colours}
                     strips={drawnStrips}
+                    panel={drawnPanel}
                   />
                 </div>
               ) : tab === 'matrix' ? (

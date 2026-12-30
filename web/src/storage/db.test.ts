@@ -131,6 +131,18 @@ describe('experiments in the database', () => {
     expect((await db.getThumb('1')).url).toBeUndefined();
   });
 
+  it('changes several experiments at once, all or none', async () => {
+    await db.syncStore.put('experiments', [exp('1'), exp('2')]);
+    const rename = (e: Experiment) => (e.id === '1' ? { ...e, name: 'New' } : e);
+    await expect(db.updateExperiments(['1', 'missing'], rename)).rejects.toThrow(/deleted/);
+    expect(await db.getExperiment('1')).toEqual(exp('1'));
+    await db.updateExperiments(['1', '2'], rename);
+    const one = (await db.getExperiment('1'))!;
+    expect(one.updatedAt).toBeGreaterThan(10);
+    expect(one).toEqual({ ...exp('1'), name: 'New', updatedAt: one.updatedAt });
+    expect(await db.getExperiment('2')).toEqual(exp('2'));
+  });
+
   it('exports and imports whole experiments', async () => {
     await db.syncStore.put('experiments', [exp('1'), exp('2')]);
     const one = await db.exportBackup(['2']);

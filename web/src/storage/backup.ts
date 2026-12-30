@@ -59,7 +59,7 @@ const EXPERIMENT_FIELDS: Record<keyof Experiment, true> = {
 const MARKER_FIELDS: Record<keyof Marker, true> = { id: true, name: true, mw: true, refWidth: true, refHeight: true, refPositions: true, fitMethod: true, builtin: true };
 const COMPARISON_FIELDS: Record<keyof Comparison, true> = {
   id: true, name: true, createdAt: true, laneRefs: true, similarity: true, linkage: true, tolerance: true, toleranceMode: true, bandClasses: true,
-  optimisation: true, output: true, fields: true, comments: true, cutoff: true, isolateField: true, strips: true, colours: true,
+  optimisation: true, output: true, fields: true, comments: true, cutoff: true, isolateField: true, strips: true, panel: true, colours: true,
 };
 const LAB_FIELDS: Record<keyof Lab, true> = { id: true, name: true, city: true, country: true };
 const LIBRARY_FIELDS: Record<keyof LibraryEntry, true> = { id: true, type: true, comments: true, createdAt: true };
@@ -200,6 +200,7 @@ function comparison(v: unknown): Comparison {
       ? { isolateField: v.isolateField as Comparison['isolateField'] }
       : {}),
     ...(Array.isArray(v.strips) && v.strips.some((f) => typeof f === 'string') ? { strips: v.strips.filter((f) => typeof f === 'string') as Comparison['fields'] } : {}),
+    ...(Array.isArray(v.panel) && v.panel.some((f) => typeof f === 'string') ? { panel: v.panel.filter((f) => typeof f === 'string') as Comparison['fields'] } : {}),
     ...(parseColours(v.colours) ? { colours: parseColours(v.colours) } : {}),
   };
 }
