@@ -119,6 +119,22 @@ test('imports isolate data and draws it next to the dendrogram', async ({ page }
   expect(text('susceptibility.txt')).toContain('My_gel_Lane_8\t2\t0\t0\t2\tX');
   expect(text('genes.txt')).toContain('My_gel_Lane_7\t0\t0\t0\t1');
 
+  const rDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'R', exact: true }).click();
+  const rFiles = await readZip(await readFile(await (await rDownload).path()));
+  expect(rFiles.map((f) => f.path)).toEqual(['README.txt', 'analysis.R', 'tree.nwk', 'metadata.csv', 'distances.csv', 'bands.csv', 'panel.csv']);
+  expect(new TextDecoder().decode(rFiles.find((f) => f.path === 'panel.csv')?.bytes)).toContain('"My_gel_Lane_8","R","S","S","R",NA');
+
+  // The drugs and genes are in a closed group of the colour strips, which says how many are chosen.
+  await page.getByText('Colour strips').click();
+  const stripChecks = page.getByRole('group', { name: 'Fields drawn as colour strips' });
+  await expect(stripChecks.getByLabel('Experiment')).toBeVisible();
+  await expect(stripChecks.getByLabel('Meropenem')).toBeHidden();
+  await stripChecks.getByText(/^Susceptibilities and genes \(\d+\)$/).click();
+  await stripChecks.getByLabel('Meropenem').check();
+  await expect(stripChecks.getByText(/^Susceptibilities and genes \(\d+, 1 chosen\)$/)).toBeVisible();
+  await stripChecks.getByLabel('Meropenem').uncheck();
+
   // The same table has nothing new; the values and the columns chosen are kept.
   await button(page, 'Import isolate data…').click();
   await button(dialog, 'Try with a sample table').click();

@@ -83,7 +83,7 @@ export function matchBands(lanes: number[][], tolerance: number, weights: number
   return { classes: groups.map((g) => g.weights.reduce((x, y) => x + y, 0) / g.weights.length), matrix };
 }
 
-function formatMw(v: number): string {
+export function formatMw(v: number): string {
   return Number(v.toPrecision(4)).toString();
 }
 

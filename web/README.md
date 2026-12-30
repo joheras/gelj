@@ -52,6 +52,8 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
   - **Resistance by cluster**: isolates resistant or with each gene, of those tested, overall and per cluster; MAR index of each isolate;
     and Fisher's exact test of each column against the cluster, with Benjamini–Hochberg adjustment (`src/core/resistance.ts`).
   - **iTOL export**: ZIP with the tree (Newick), labels, clusters, colour strips, susceptibilities and genes as iTOL annotation files.
+  - **R export**: ZIP with the tree, metadata, distances, band matrix and panel as tables with common identifiers, and a script that
+    reads and draws them with ggtree and ape if installed, or base R (`src/core/rexport.ts`).
   - **Bootstrap** support of the branches (band classes or blocks of the profile resampled with replacement),
     shown on the dendrogram and written in the Newick export.
   - **Band tolerance** as a percentage of the lane length (default for lanes with the same marker, 1.5%), of the weight of
