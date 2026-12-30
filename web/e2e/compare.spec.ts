@@ -119,6 +119,22 @@ test('imports isolate data and draws it next to the dendrogram', async ({ page }
   expect(text('susceptibility.txt')).toContain('My_gel_Lane_8\t2\t0\t0\t2\tX');
   expect(text('genes.txt')).toContain('My_gel_Lane_7\t0\t0\t0\t1');
 
+  const rDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'R', exact: true }).click();
+  const rFiles = await readZip(await readFile(await (await rDownload).path()));
+  expect(rFiles.map((f) => f.path)).toEqual(['README.txt', 'analysis.R', 'tree.nwk', 'metadata.csv', 'distances.csv', 'bands.csv', 'panel.csv']);
+  expect(new TextDecoder().decode(rFiles.find((f) => f.path === 'panel.csv')?.bytes)).toContain('"My_gel_Lane_8","R","S","S","R",NA');
+
+  // The drugs and genes are in a closed group of the colour strips, which says how many are chosen.
+  await page.getByText('Colour strips').click();
+  const stripChecks = page.getByRole('group', { name: 'Fields drawn as colour strips' });
+  await expect(stripChecks.getByLabel('Experiment')).toBeVisible();
+  await expect(stripChecks.getByLabel('Meropenem')).toBeHidden();
+  await stripChecks.getByText(/^Susceptibilities and genes \(\d+\)$/).click();
+  await stripChecks.getByLabel('Meropenem').check();
+  await expect(stripChecks.getByText(/^Susceptibilities and genes \(\d+, 1 chosen\)$/)).toBeVisible();
+  await stripChecks.getByLabel('Meropenem').uncheck();
+
   // The same table has nothing new; the values and the columns chosen are kept.
   await button(page, 'Import isolate data…').click();
   await button(dialog, 'Try with a sample table').click();
@@ -132,4 +148,98 @@ test('imports isolate data and draws it next to the dendrogram', async ({ page }
   await expect(svg).toContainText('Meropenem');
   await button(page, 'Report').click();
   await expect(page.locator('.report-dendrogram svg')).toContainText('Meropenem');
+});
+
+test('counts the resistant isolates overall and by cluster', async ({ page }) => {
+  await analyseSampleGel(page, 'My gel');
+  await page.getByRole('navigation').getByRole('button', { name: 'Compare' }).click();
+  await page.getByLabel('Search experiments').fill('My gel');
+  await page.keyboard.press('Escape'); // The list of experiments covers the button.
+  await button(page, /^Select 6 matching lanes/).click();
+  await button(page, 'Compare').and(page.locator('.primary')).click();
+  await button(page, 'Resistance').click();
+  await expect(page.getByText(/^These lanes have no susceptibilities or genes yet/)).toBeVisible();
+
+  await button(page, 'Dendrogram').click();
+  await page.getByText('Susceptibility and genes').click();
+  await button(page, 'Import isolate data…').click();
+  const dialog = page.getByRole('dialog', { name: 'Import isolate data' });
+  await button(dialog, 'Try with a sample table').click();
+  await button(dialog, /^Import \d+ values$/).click();
+  await expect(dialog).toBeHidden();
+  await button(page, 'Resistance').click();
+  const summary = page.getByRole('table', { name: 'Resistance and genes by cluster' });
+  const row = (name: string) => summary.getByRole('row').filter({ hasText: name });
+  await expect(row('Ampicillin')).toContainText('4/6 (67%)');
+  await expect(row('Ciprofloxacin')).toContainText('2/6 (33%) · 1 I');
+  await expect(row('Meropenem')).toContainText('0/5 (0%)');
+  await expect(page.getByText(/^Turn on the Cut-off above/)).toBeVisible();
+  await expect(page.getByText('2 of the 6 isolates with at least 3 drugs tested')).toBeVisible();
+
+  // Lanes 2 and 3 have the same bands and the other four differ.
+  await page.getByRole('checkbox', { name: 'Cut-off at' }).check();
+  await page.getByLabel('Cut-off', { exact: true }).fill('95');
+  await expect(summary.getByRole('columnheader', { name: /^Cluster \d \(2\)$/ })).toHaveCount(1);
+  await expect(row('Ampicillin')).toContainText('2/2 (100%)');
+  await expect(page.getByText(/^Nothing to test/)).toBeVisible();
+});
+
+test('measures the agreement of the clusters with the MLST', async ({ page }) => {
+  await analyseSampleGel(page, 'My gel');
+  await page.getByRole('navigation').getByRole('button', { name: 'Compare' }).click();
+  await page.getByLabel('Search experiments').fill('My gel');
+  await page.keyboard.press('Escape'); // The list of experiments covers the button.
+  await button(page, /^Select 6 matching lanes/).click();
+  await button(page, 'Compare').and(page.locator('.primary')).click();
+  await page.getByText('Susceptibility and genes').click();
+  await button(page, 'Import isolate data…').click();
+  const dialog = page.getByRole('dialog', { name: 'Import isolate data' });
+  await button(dialog, 'Try with a sample table').click();
+  await button(dialog, /^Import \d+ values$/).click();
+  await expect(dialog).toBeHidden();
+
+  await button(page, 'Typing').click();
+  await page.getByRole('combobox', { name: /^Compare the gel clusters with/ }).selectOption('MLST');
+  await expect(page.getByText('Set a cut-off above to define the clusters.')).toBeVisible();
+  await button(page, 'Use the cut-off 95%').click();
+  // One cluster, lanes 2 and 3, both ST131; lanes 4 and 6 are ST10 but have different bands.
+  await expect(page.getByText('6 isolates compared at the cut-off 95%')).toBeVisible();
+  await expect(page.getByText('Two isolates of the same gel cluster have a 100.0% probability of having the same MLST; by chance alone it would be 13.3%.')).toBeVisible();
+  // One pair of the two; by chance 1/15: (1/2 − 1/15) / (14/15) = 13/28.
+  await expect(page.getByRole('row').filter({ hasText: 'MLST → gel clusters' })).toContainText('0.464');
+
+  const download = page.waitForEvent('download');
+  await button(page, 'Cross table CSV').click();
+  expect(await readFile(await (await download).path(), 'utf8')).toContain('"Gel cluster / MLST","ST10","ST11","ST69","ST131"');
+});
+
+test('imports the results of a gene tool from several files', async ({ page }) => {
+  await analyseSampleGel(page, 'My gel');
+  await page.getByRole('navigation').getByRole('button', { name: 'Compare' }).click();
+  await page.getByLabel('Search experiments').fill('My gel');
+  await page.keyboard.press('Escape'); // The list of experiments covers the button.
+  await button(page, /^Select 6 matching lanes/).click();
+  await button(page, 'Compare').and(page.locator('.primary')).click();
+  await page.getByText('Susceptibility and genes').click();
+  await button(page, 'Import isolate data…').click();
+  const dialog = page.getByRole('dialog', { name: 'Import isolate data' });
+
+  // ABRicate reports of three isolates, the last one without hits.
+  const header = '#FILE\tSEQUENCE\tSTART\tEND\tSTRAND\tGENE\tCOVERAGE\tCOVERAGE_MAP\tGAPS\t%COVERAGE\t%IDENTITY\tDATABASE\tACCESSION\tPRODUCT\tRESISTANCE\n';
+  const hit = (lane: string, gene: string, coverage: string) => `asm/${lane}.fna\tc1\t1\t9\t+\t${gene}\t1-9/9\t===\t0/0\t${coverage}\t99.00\tncbi\tX1\tn/a\t\n`;
+  const file = (name: string, text: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(header + text) });
+  await dialog.getByLabel('Table of isolates').setInputFiles([
+    file('a.tab', hit('Lane 2', 'blaTEM-1', '100.00')),
+    file('b.tab', hit('Lane 3', 'tet(A)', '91.20')),
+    file('Lane 7.tab', ''),
+  ]);
+  await expect(dialog.getByText('ABRicate with the database ncbi')).toBeVisible();
+  await expect(dialog.getByText('2 hits, 1 below 100% coverage')).toBeVisible();
+  await expect(dialog.getByText('3 of 6 lanes found in the table.')).toBeVisible();
+  await button(dialog, 'Import 6 values').click();
+  await expect(dialog).toBeHidden();
+  const svg = page.locator('.dendro-wrap svg');
+  await expect(svg).toContainText('blaTEM-1');
+  // The lanes of the other three isolates are not analysed, not absent.
+  await expect(svg).toContainText('no value');
 });

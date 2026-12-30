@@ -37,6 +37,8 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
   - **Typing summary**: number of types and Simpson's index of diversity (Hunter & Gaston), with its 95% interval (Grundmann et
     al.), at several cut-offs; each isolate counts once when a field identifies its replicate lanes. A replicate table gives the
     similarity between the lanes of each isolate and the highest cut-off that keeps them together. Exported as CSV and in the report.
+  - **Agreement with another typing** (MLST, serotype or any lane field) at the cut-off: adjusted Rand index, Wallace and adjusted
+    Wallace coefficients in both directions with jackknife 95% intervals (Severiano et al.), and the cross table. Exported as CSV.
   - **Editable colours**: palette presets (default, colour-blind safe Okabe–Ito, greyscale for print), base colours (branches,
     band ticks, node and bootstrap values, cut-off line) and one colour per cluster, saved with the comparison and used in the
     SVG/PNG exports and the report.
@@ -47,7 +49,14 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
   - **Susceptibility and gene panel**: S/I/R results and presence/absence of genes drawn next to the dendrogram, in the exports and
     the report. They are lane fields, typed or imported from a table with one row per isolate (`src/core/isolatedata.ts`, sample in
     `public/samples/isolate-data.csv`), joined by strain number, lane name or any field. Breakpoints are not applied.
+  - **Results of gene tools**: the same dialog reads AMRFinderPlus, ABRicate (hits or `--summary`) and `ResFinder_results_tab.txt`, several
+    files at once, as one gene column (1/0) per reported name (`src/core/amrtables.ts`). One tool and database per import; an isolate that was
+    not analysed is left empty, not absent.
+  - **Resistance by cluster**: isolates resistant or with each gene, of those tested, overall and per cluster; MAR index of each isolate;
+    and Fisher's exact test of each column against the cluster, with Benjamini–Hochberg adjustment (`src/core/resistance.ts`).
   - **iTOL export**: ZIP with the tree (Newick), labels, clusters, colour strips, susceptibilities and genes as iTOL annotation files.
+  - **R export**: ZIP with the tree, metadata, distances, band matrix and panel as tables with common identifiers, and a script that
+    reads and draws them with ggtree and ape if installed, or base R (`src/core/rexport.ts`).
   - **Bootstrap** support of the branches (band classes or blocks of the profile resampled with replacement),
     shown on the dendrogram and written in the Newick export.
   - **Band tolerance** as a percentage of the lane length (default for lanes with the same marker, 1.5%), of the weight of

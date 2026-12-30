@@ -6,7 +6,8 @@ import { cluster, copheneticCorrelation, dependsOnOrder, leafOrder, LINKAGES, to
 import { rotate90 } from '../core/image';
 import { itolFiles } from '../core/itol';
 import { metaStrip, type MetaStrip } from '../core/metastrips';
-import { panelColours, panelColumns, panelKind } from '../core/panel';
+import { panelColours, panelColumns, panelKind, panelState } from '../core/panel';
+import { rFiles } from '../core/rexport';
 import type { JoinField, TargetLane } from '../core/isolatedata';
 import { writeZip } from '../core/zip';
 import { extraFieldsOf, extraKey, extraName, extraValue, laneSearchText } from '../core/lanefields';
@@ -32,8 +33,10 @@ import { groupIsolates, simpsonText, summaryCutoffs, typing } from '../core/typi
 import { isoDate } from '../core/expsearch';
 import { clusterColour, contrastText, DEFAULT_COLOURS, paletteOf, sameColours, type DendroColours } from '../core/palette';
 import { ColourEditor } from './ColourEditor';
+import { ConcordancePanel } from './ConcordancePanel';
 import { calibrationWarning } from './calibrations';
 import { IsolateImport } from './IsolateImport';
+import { FieldChecks } from './FieldChecks';
 import { ExperimentPicker, type PickerExperiment } from './ExperimentPicker';
 import { Dendrogram, type DendroCut, type DendroLeaf } from './Dendrogram';
 import { svgToPngBlob, svgToString } from './svgexport';
@@ -42,6 +45,7 @@ import { dataURLToGray, downloadBlob, downloadText, grayToPng, safeFilename } fr
 import { OptimisePanel } from './OptimisePanel';
 import { loadStrips } from './strips';
 import { ToleranceField } from './ToleranceField';
+import { ResistancePanel } from './ResistancePanel';
 import { TypingPanel } from './TypingPanel';
 
 type Field = Comparison['fields'][number];
@@ -117,6 +121,20 @@ function fieldValue(e: Entry, f: Field): string {
   return e.lane.meta[f as keyof Lane['meta']];
 }
 
+/**
+ * The fields that the panel can draw for the given lanes. One without values in them is judged by all the lanes: the
+ * drugs of another gel are still drugs.
+ */
+function panelFieldsOf(fields: [Field, string][], lanes: Entry[], all: Entry[]): Set<Field> {
+  const drawable = ([k]: [Field, string]) => {
+    if (extraName(k) === null) return false;
+    const values = lanes.map((e) => fieldValue(e, k));
+    const empty = values.every((v) => panelState(v, 'gene') === null);
+    return panelKind(empty ? all.map((e) => fieldValue(e, k)) : values) !== null;
+  };
+  return new Set(fields.filter(drawable).map(([k]) => k));
+}
+
 const rotatedCache = new Map<string, string>();
 const ROTATED_CACHE_SIZE = 2000;
 
@@ -180,7 +198,7 @@ export function ComparePage({
     });
     return { ...computed, entries: updated, leaves: computed.leaves.map((l, i) => ({ ...l, labels: computed.fields.map((f) => fieldValue(updated[i], f)) })) };
   }, [computed, entries]);
-  const [tab, setTab] = useState<'dendrogram' | 'matrix' | 'bands' | 'typing'>('dendrogram');
+  const [tab, setTab] = useState<'dendrogram' | 'matrix' | 'bands' | 'typing' | 'resistance'>('dendrogram');
   const [stripFields, setStripFields] = useState<Field[]>([]);
   const [panelFields, setPanelFields] = useState<Field[]>([]);
   const [importing, setImporting] = useState(false);
@@ -254,6 +272,10 @@ export function ComparePage({
 
   // Lanes imported from band tables have band values but no densitometric curve.
   const selectedEntries = entries.filter((e) => selected.has(e.key));
+  const labelPanel = useMemo(() => panelFieldsOf(FIELDS, entries.filter((e) => selected.has(e.key)), entries), [FIELDS, entries, selected]);
+  const stripPanel = useMemo(() => panelFieldsOf(FIELDS, result?.entries ?? [], entries), [FIELDS, result, entries]);
+  /** Ticks or clears a field of a list, which keeps the order of FIELDS. */
+  const toggled = (list: Field[], k: Field, on: boolean) => (on ? FIELDS.map(([x]) => x).filter((x) => list.includes(x) || x === k) : list.filter((x) => x !== k));
   const { value: tolerance, mode: toleranceMode } = ownTolerance ?? suggestTolerance(selectedEntries, markers);
   const bandOnly = selectedEntries.filter((e) => e.norm.profile.length === 0).length;
   const calibrations = calibrationWarning(selectedEntries.map((e) => e.exp), isBandBased(similarity));
@@ -499,6 +521,27 @@ export function ComparePage({
     downloadBlob(`${base}-itol.zip`, new Blob([writeZip(files.map((f) => ({ path: f.name, bytes: encoder.encode(f.text) })))], { type: 'application/zip' }));
   };
 
+  const exportR = () => {
+    if (!result) return;
+    const values = (k: Field) => result.entries.map((e) => fieldValue(e, k));
+    // Fields that only other experiments use would be empty columns.
+    const others = FIELDS.filter(([k]) => !['lane', 'experiment', 'lab'].includes(k)).map(([k, header]) => ({ k, header, values: values(k) }));
+    const files = rFiles({
+      tree: result.tree,
+      names: result.names,
+      experiments: values('experiment'),
+      laboratories: values('lab'),
+      support: support ?? undefined,
+      clusters: cut?.groups,
+      fields: others.filter((f) => extraName(f.k) === null || f.values.some((v) => v !== '')),
+      distances: result.dist,
+      bands: result.matching,
+      panel: { columns: drawnPanel, colours: panelColours(paletteOf(colours) === 'greyscale') },
+    });
+    const encoder = new TextEncoder();
+    downloadBlob(`${base}-r.zip`, new Blob([writeZip(files.map((f) => ({ path: f.name, bytes: encoder.encode(f.text) })))], { type: 'application/zip' }));
+  };
+
   const exportTypingCsv = () => {
     if (!result || !typed) return;
     const current = cut ? cutoff : null;
@@ -735,16 +778,7 @@ export function ComparePage({
             <div className="field">
               <span className="small muted">Labels</span>
               <div className="row small">
-                {FIELDS.map(([k, l]) => (
-                  <label className="check" key={k}>
-                    <input
-                      type="checkbox"
-                      checked={fields.includes(k)}
-                      onChange={(e) => setFields((f) => (e.target.checked ? FIELDS.map(([x]) => x).filter((x) => f.includes(x) || x === k) : f.filter((x) => x !== k)))}
-                    />
-                    {l}
-                  </label>
-                ))}
+                <FieldChecks fields={FIELDS} chosen={fields} panel={labelPanel} onToggle={(k, on) => setFields((f) => toggled(f, k, on))} />
               </div>
             </div>
             {bandOnly > 0 && (
@@ -943,16 +977,12 @@ export function ComparePage({
                 <details className="small">
                   <summary>Colour strips{stripFields.length ? ` · ${drawnStrips.map((s) => s.header).join(', ')}` : ''}</summary>
                   <div className="row" style={{ marginTop: 6 }} role="group" aria-label="Fields drawn as colour strips">
-                    {FIELDS.filter(([k]) => k !== 'lane' && k !== 'comments').map(([k, l]) => (
-                      <label className="check" key={k}>
-                        <input
-                          type="checkbox"
-                          checked={stripFields.includes(k)}
-                          onChange={(e) => setStripFields((f) => (e.target.checked ? FIELDS.map(([x]) => x).filter((x) => f.includes(x) || x === k) : f.filter((x) => x !== k)))}
-                        />
-                        {l}
-                      </label>
-                    ))}
+                    <FieldChecks
+                      fields={FIELDS.filter(([k]) => k !== 'lane' && k !== 'comments')}
+                      chosen={stripFields}
+                      panel={stripPanel}
+                      onToggle={(k, on) => setStripFields((f) => toggled(f, k, on))}
+                    />
                   </div>
                 </details>
               )}
@@ -1029,6 +1059,9 @@ export function ComparePage({
                 <button className={tab === 'typing' ? 'active' : ''} onClick={() => setTab('typing')}>
                   Typing
                 </button>
+                <button className={tab === 'resistance' ? 'active' : ''} onClick={() => setTab('resistance')}>
+                  Resistance
+                </button>
                 <span className="spacer" />
                 {tab === 'dendrogram' ? (
                   <>
@@ -1044,6 +1077,9 @@ export function ComparePage({
                     <button onClick={exportItol} title="ZIP with the tree, the names, the clusters, the colour strips and the panel, to upload to itol.embl.de">
                       iTOL
                     </button>
+                    <button onClick={exportR} title="ZIP with the tree, the metadata, the distances, the bands and the panel as tables, and a script that reads them in R">
+                      R
+                    </button>
                     {cut && <button onClick={exportClustersCsv}>Clusters CSV</button>}
                   </>
                 ) : tab === 'matrix' ? (
@@ -1055,7 +1091,7 @@ export function ComparePage({
                     </button>
                     {!!typed?.replicates.length && <button onClick={exportReplicatesCsv}>Replicates CSV</button>}
                   </>
-                ) : (
+                ) : tab === 'resistance' ? null : (
                   <>
                     <button onClick={exportBandsCsv}>CSV</button>
                     <button onClick={() => downloadText(`${base}-bands.nex`, bandMatrixNexus(result.matching, result.names, result.title), 'text/plain')} title="Binary matrix for PAUP*, SplitsTree, MrBayes…">
@@ -1102,8 +1138,34 @@ export function ComparePage({
                     isolateName={(i) => (isolateField ? fieldValue(result.entries[i], isolateField) : '')}
                   />
                 )
+              ) : tab === 'resistance' ? (
+                typed && (
+                  <ResistancePanel
+                    columns={drawnPanel}
+                    available={panelChoices.length}
+                    onUseAll={() => setPanelFields(panelChoices.map(([k]) => k))}
+                    isolates={typed.isolates}
+                    groups={cut?.groups ?? null}
+                    names={result.names}
+                    isolateName={(i) => (isolateField ? fieldValue(result.entries[i], isolateField) : '')}
+                    repeatedStrains={typed.repeatedStrains}
+                    base={base}
+                  />
+                )
               ) : (
                 <BandTable result={result} cut={cut} colours={colours} />
+              )}
+              {tab === 'typing' && typed && (
+                <ConcordancePanel
+                  isolates={typed.isolates}
+                  groups={cut?.groups ?? null}
+                  cutoff={cut?.label ?? ''}
+                  fields={FIELDS.filter(([k]) => ['mlst', 'genus', 'species', 'country'].includes(k) || extraName(k) !== null)}
+                  isolateField={isolateField}
+                  value={(i, f) => fieldValue(result.entries[i], f)}
+                  names={result.names}
+                  base={base}
+                />
               )}
             </>
           )}

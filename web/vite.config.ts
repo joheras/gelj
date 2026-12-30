@@ -15,6 +15,6 @@ export default defineConfig({
     __GELJ_BUILD_DATE__: JSON.stringify(new Date().toISOString()),
   },
   test: {
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.{ts,tsx}'],
   },
 });

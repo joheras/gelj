@@ -1595,3 +1595,95 @@ body.report-open #root {
   padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
 }
+
+/* Help page */
+.page.help {
+  max-width: 1080px;
+}
+
+.help-layout {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.help-nav {
+  position: sticky;
+  top: 68px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.help-nav button {
+  text-align: left;
+  justify-content: flex-start;
+}
+
+.help-section {
+  scroll-margin-top: 64px;
+}
+
+.help-section h3 {
+  margin-top: 0;
+}
+
+.help-topic {
+  border-top: 1px solid var(--border);
+}
+
+.help-topic > summary {
+  padding: 10px 0;
+  cursor: pointer;
+}
+
+.help-topic > summary:hover .help-title {
+  color: var(--accent);
+}
+
+.help-title {
+  font-weight: 600;
+  margin-right: 8px;
+}
+
+.help-body {
+  padding: 0 0 12px 16px;
+  max-width: 72ch;
+}
+
+.help-body > :first-child {
+  margin-top: 0;
+}
+
+.help-body > :last-child {
+  margin-bottom: 0;
+}
+
+.help-body ul,
+.help-body ol {
+  padding-left: 20px;
+}
+
+.help-body table {
+  margin-bottom: 12px;
+}
+
+.help-body td {
+  vertical-align: top;
+}
+
+@media (max-width: 900px) {
+  .help-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .help-nav {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+  }
+}
