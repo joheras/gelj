@@ -92,3 +92,44 @@ test('compares with the PulseNet settings', async ({ page }) => {
   await button(page, 'Compare').and(page.locator('.primary')).click();
   await expect(page.locator('.dendro-wrap svg')).toContainText('Dice (tol. 1.5% of length, opt. 1.5%) — UPGMA');
 });
+
+test('imports isolate data and draws it next to the dendrogram', async ({ page }) => {
+  await analyseSampleGel(page, 'My gel');
+  await page.getByRole('navigation').getByRole('button', { name: 'Compare' }).click();
+  await page.getByLabel('Search experiments').fill('My gel');
+  await page.keyboard.press('Escape'); // The list of experiments covers the button.
+  await button(page, /^Select 6 matching lanes/).click();
+  await button(page, 'Compare').and(page.locator('.primary')).click();
+  await page.getByText('Susceptibility and genes').click();
+  await button(page, 'Import isolate data…').click();
+  const dialog = page.getByRole('dialog', { name: 'Import isolate data' });
+  await button(dialog, 'Try with a sample table').click();
+  await expect(dialog.getByText('6 of 6 lanes found in the table.')).toBeVisible();
+  await button(dialog, /^Import \d+ values$/).click();
+  await expect(dialog).toBeHidden();
+  const svg = page.locator('.dendro-wrap svg');
+  await expect(svg).toContainText('Meropenem');
+  await expect(svg).toContainText('R: resistant');
+  await expect(svg).toContainText('no value');
+
+  const download = page.waitForEvent('download');
+  await button(page, 'iTOL').click();
+  const files = await readZip(await readFile(await (await download).path()));
+  const text = (name: string) => new TextDecoder().decode(files.find((f) => f.path === name)?.bytes);
+  expect(text('susceptibility.txt')).toContain('My_gel_Lane_8\t2\t0\t0\t2\tX');
+  expect(text('genes.txt')).toContain('My_gel_Lane_7\t0\t0\t0\t1');
+
+  // The same table has nothing new; the values and the columns chosen are kept.
+  await button(page, 'Import isolate data…').click();
+  await button(dialog, 'Try with a sample table').click();
+  await expect(button(dialog, 'Use these columns')).toBeVisible();
+  await button(dialog, 'Cancel').click();
+  page.once('dialog', (d) => d.accept('With panel'));
+  await button(page, 'Save comparison').click();
+  await expect(page.locator('.link', { hasText: 'With panel' })).toBeVisible();
+  await page.reload();
+  await page.locator('.link', { hasText: 'With panel' }).click();
+  await expect(svg).toContainText('Meropenem');
+  await button(page, 'Report').click();
+  await expect(page.locator('.report-dendrogram svg')).toContainText('Meropenem');
+});

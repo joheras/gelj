@@ -191,6 +191,32 @@ export async function saveExperiment(e: Experiment, base?: number | null): Promi
   return { id, copied };
 }
 
+/**
+ * Changes stored experiments, all of them or none, starting from what is stored now. Those for which `change` returns
+ * the same object are not saved again.
+ */
+export async function updateExperiments(ids: string[], change: (e: Experiment) => Experiment): Promise<void> {
+  const tx = (await db()).transaction(ALL, 'readwrite');
+  try {
+    for (const id of ids) {
+      const stored = await readExperiment(tx, id);
+      if (!stored) throw new Error('an experiment was deleted meanwhile');
+      const e = change(stored);
+      if (e !== stored) await putExperiment(tx, { ...e, id, updatedAt: Math.max(Date.now(), stored.updatedAt + 1) });
+    }
+  } catch (e) {
+    tx.done.catch(() => {});
+    try {
+      tx.abort();
+    } catch {
+      // It was aborted already.
+    }
+    throw e;
+  }
+  await tx.done;
+  changed();
+}
+
 /** Explains why something could not be saved, in particular a full disk. */
 export function storageErrorMessage(e: unknown): string {
   const err = e as Error;

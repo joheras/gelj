@@ -136,6 +136,12 @@ describe('backup import', () => {
     expect(b.comparisons.map((x) => x.strips)).toEqual([['country', 'extra:Ward'], undefined, undefined, undefined]);
   });
 
+  it('keeps the panel of a comparison', () => {
+    const c = { id: 'c', laneRefs: [], similarity: 'Dice', linkage: 'UPGMA' };
+    const b = parseBackup({ format: 'gelj-web', comparisons: [['extra:Ampicillin', 3], 'bad', undefined].map((panel) => ({ ...c, panel })) });
+    expect(b.comparisons.map((x) => x.panel)).toEqual([['extra:Ampicillin'], undefined, undefined]);
+  });
+
   it('keeps the field that identifies the isolates of a comparison', () => {
     const c = { id: 'c', laneRefs: [], similarity: 'Dice', linkage: 'UPGMA' };
     const b = parseBackup({ format: 'gelj-web', comparisons: ['strain', 'extra:Isolate', 'bad', 3].map((isolateField) => ({ ...c, isolateField })) });

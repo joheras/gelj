@@ -199,6 +199,8 @@ export interface Comparison {
   cutoff?: number | null;
   /** Fields drawn as colour strips next to the dendrogram; absent = none. */
   strips?: Comparison['fields'];
+  /** Fields drawn as a panel of susceptibilities (S/I/R) and genes; absent = none. */
+  panel?: Comparison['fields'];
   /** Field with the same value in all the lanes of an isolate (replicates); absent = each lane is an isolate. */
   isolateField?: Comparison['fields'][number];
   /** Dendrogram colours (base and cluster colours); absent = default palette. */

@@ -3,6 +3,7 @@ import type { BandMatching } from '../core/bandmatch';
 import { leafOrder, type ClusterNode } from '../core/cluster';
 import { extraFieldsOf, extraValue } from '../core/lanefields';
 import type { MetaStrip } from '../core/metastrips';
+import type { PanelColumn } from '../core/panel';
 import { chunk } from '../core/report';
 import { isBandBased } from '../core/similarity';
 import { limitPercent, simpsonText, type Typing } from '../core/typing';
@@ -53,6 +54,8 @@ interface Props {
   colours?: DendroColours;
   /** Colour strips drawn next to the dendrogram. */
   strips?: MetaStrip[];
+  /** Susceptibilities and genes drawn next to the dendrogram. */
+  panel?: PanelColumn[];
   /** Further settings to list (e.g. how the tolerance was optimised). */
   extraSettings?: [string, ReactNode][];
   onClose: () => void;
@@ -70,7 +73,7 @@ const MATRIX_BLOCK = 22;
 const BAND_BLOCK = 40;
 
 /** Printable report of a comparison: settings, lanes, dendrogram, clusters and matrices. */
-export function ComparisonReport({ result: r, tolerancePercent, output, cut, typing, isolateField, support, replicates, markers, colours, strips: metaStrips, extraSettings = [], onClose }: Props) {
+export function ComparisonReport({ result: r, tolerancePercent, output, cut, typing, isolateField, support, replicates, markers, colours, strips: metaStrips, panel, extraSettings = [], onClose }: Props) {
   const [generated] = useState(() => new Date());
   const order = useMemo(() => leafOrder(r.tree), [r.tree]);
   const bandBased = isBandBased(r.similarity);
@@ -209,6 +212,7 @@ export function ComparisonReport({ result: r, tolerancePercent, output, cut, typ
             support={support}
             colours={colours}
             strips={metaStrips}
+            panel={panel}
           />
         </div>
         <p className="report-note">

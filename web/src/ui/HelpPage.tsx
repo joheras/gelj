@@ -164,7 +164,14 @@ export function HelpPage() {
               saved with the comparison.
             </li>
             <li>
-              <b>iTOL</b> — this button downloads a ZIP with the tree and its annotations (names, clusters and colour strips) for{' '}
+              <b>Susceptibility and genes</b> — open it above the dendrogram and press <i>Import isolate data…</i> to add a CSV table with one row
+              per isolate: drugs as S, I or R, genes as 1/0 or +/−, and any other column (MLST, source…). The rows are joined to the lanes by strain
+              number, lane name or one of your fields. The values are stored as lane fields; those that a lane already has are kept unless you ask to
+              replace them. The drugs and genes are drawn at the right of the dendrogram, in the exports and the report. Results must be already
+              interpreted: GelJ Web does not apply EUCAST or CLSI breakpoints to zones or MICs. An empty cell means not tested.
+            </li>
+            <li>
+              <b>iTOL</b> — this button downloads a ZIP with the tree and its annotations (names, clusters, colour strips, susceptibilities and genes) for{' '}
               <a href="https://itol.embl.de" target="_blank" rel="noreferrer">
                 iTOL
               </a>

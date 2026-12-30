@@ -3,7 +3,8 @@ import type { ClusterNode } from '../core/cluster';
 import { leafOrder } from '../core/cluster';
 import type { OutputMode } from '../core/types';
 import type { MetaStrip } from '../core/metastrips';
-import { clusterColour, DEFAULT_COLOURS, type DendroColours } from '../core/palette';
+import { PANEL_LABELS, panelColours, panelLegend, type PanelColumn } from '../core/panel';
+import { clusterColour, contrastText, DEFAULT_COLOURS, paletteOf, type DendroColours } from '../core/palette';
 
 export interface DendroLeaf {
   /** Label columns. */
@@ -43,10 +44,13 @@ interface Props {
   colours?: DendroColours;
   /** Colour strips of metadata, next to the tree, with their legend below. */
   strips?: MetaStrip[];
+  /** Susceptibilities and genes, at the right of the labels. */
+  panel?: PanelColumn[];
 }
 
 const STRIP_W = 14;
 const STRIP_STEP = 18;
+const CELL_W = 18;
 const shorten = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 const FONT = 'system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif';
@@ -56,7 +60,7 @@ function textWidth(s: string, size = 12) {
 }
 
 export const Dendrogram = forwardRef<SVGSVGElement, Props>(function Dendrogram(
-  { tree, leaves, headers, coefficient, output, title, showValues, cut, support, colours = DEFAULT_COLOURS, strips = [] },
+  { tree, leaves, headers, coefficient, output, title, showValues, cut, support, colours = DEFAULT_COLOURS, strips = [], panel = [] },
   ref,
 ) {
   const withImages = output === 'dendrogram+images+bands' || output === 'dendrogram+images';
@@ -64,8 +68,9 @@ export const Dendrogram = forwardRef<SVGSVGElement, Props>(function Dendrogram(
   const rowH = withImages ? 30 : 22;
   // The names of the strips are written at 45°, above them.
   const stripNames = strips.map((s) => shorten(s.header, 24));
-  const rise = Math.max(0, ...stripNames.map((s) => textWidth(s, 11) * 0.71));
-  const top = Math.max(cut || support ? 98 : 84, strips.length ? 56 + rise : 0);
+  const panelNames = panel.map((c) => shorten(c.header, 24));
+  const rise = Math.max(0, ...[...stripNames, ...panelNames].map((s) => textWidth(s, 11) * 0.71));
+  const top = Math.max(cut || support ? 98 : 84, strips.length || panel.length ? 56 + rise : 0);
   const left = 16;
   const treeW = 300;
   const stripW = 220;
@@ -149,11 +154,36 @@ export const Dendrogram = forwardRef<SVGSVGElement, Props>(function Dendrogram(
     const w = Math.min(220, Math.max(textWidth(h, 11), ...leaves.map((l) => textWidth(l.labels[c] ?? ''))));
     x += w + gap;
   });
-  const width = Math.max(x + 8, textWidth(title, 14) + 40, strips.length ? stripX + strips.length * STRIP_STEP + rise + 16 : 0);
-  // Legend of the strips, in lines as wide as the drawing.
+  // A gap separates the susceptibilities from the genes.
+  const cells = panelColours(paletteOf(colours) === 'greyscale');
+  const panelX = panel.map((c, k) => x + k * CELL_W + (c.kind === 'gene' && panel[0].kind === 'sir' ? gap : 0));
+  if (panel.length) x = panelX[panel.length - 1] + CELL_W + gap;
+  const width = Math.max(
+    x + 8,
+    textWidth(title, 14) + 40,
+    strips.length ? stripX + strips.length * STRIP_STEP + rise + 16 : 0,
+    panel.length ? panelX[panel.length - 1] + CELL_W + rise + 16 : 0,
+  );
+  // Legend of the strips and the panel, in lines as wide as the drawing.
   const legend: { x: number; y: number; text: string; colour?: string | null }[] = [];
   let ly = top + n * rowH + 24;
-  strips.forEach((s, k) => {
+  const legends: { title: string; items: { text: string; colour: string | null }[] }[] = strips.map((s) => ({
+    title: s.header,
+    items: [
+      ...s.legend.map((l) => ({ text: `${shorten(l.label, 40)} (${l.count})`, colour: l.colour })),
+      ...(s.empty ? [{ text: `no value (${s.empty})`, colour: null }] : []),
+    ],
+  }));
+  for (const [kind, title] of [['sir', 'Susceptibility'], ['gene', 'Genes']] as const) {
+    const columns = panel.filter((c) => c.kind === kind);
+    if (!columns.length) continue;
+    const empty = columns.some((c) => c.states.includes(null));
+    legends.push({
+      title,
+      items: [...panelLegend(columns, kind).map((l) => ({ text: PANEL_LABELS[l.state], colour: cells[l.state] })), ...(empty ? [{ text: 'no value', colour: null }] : [])],
+    });
+  }
+  legends.forEach((s, k) => {
     let lx = left;
     const put = (text: string, colour?: string | null) => {
       const w = textWidth(text, 11) + (colour === undefined ? 10 : 28);
@@ -165,11 +195,10 @@ export const Dendrogram = forwardRef<SVGSVGElement, Props>(function Dendrogram(
       lx += w;
     };
     if (k > 0) ly += 20;
-    put(`${shorten(s.header, 60)}:`);
-    for (const l of s.legend) put(`${shorten(l.label, 40)} (${l.count})`, l.colour);
-    if (s.empty) put(`no value (${s.empty})`, null);
+    put(`${shorten(s.title, 60)}:`);
+    for (const l of s.items) put(l.text, l.colour);
   });
-  const height = strips.length ? ly + 14 : top + n * rowH + 16;
+  const height = legends.length ? ly + 14 : top + n * rowH + 16;
 
   return (
     <svg
@@ -267,6 +296,28 @@ export const Dendrogram = forwardRef<SVGSVGElement, Props>(function Dendrogram(
                 stroke={c ? 'none' : '#d0d5dd'}
                 strokeWidth={0.5}
               />
+            );
+          })}
+        </g>
+      ))}
+      {panel.map((c, k) => (
+        <g key={k}>
+          <text transform={`translate(${panelX[k] + CELL_W / 2 + 4},${top - 6}) rotate(-45)`} fontSize={11} fontWeight={600} fontStyle={c.kind === 'gene' ? 'italic' : undefined} fill="#444">
+            {panelNames[k]}
+          </text>
+          {order.map((leaf, i) => {
+            const s = c.states[leaf];
+            const y = top + i * rowH;
+            const letter = s === 'other' ? '?' : s === 'S' || s === 'I' || s === 'R' ? s : '';
+            return (
+              <g key={leaf}>
+                <rect x={panelX[k] + 0.5} y={y + 1} width={CELL_W - 1} height={rowH - 2} fill={s ? cells[s] : '#ffffff'} stroke={s && s !== 'other' ? 'none' : '#d0d5dd'} strokeWidth={0.5} />
+                {letter && (
+                  <text x={panelX[k] + CELL_W / 2} y={y + rowH / 2 + 3.5} fontSize={10} textAnchor="middle" fill={s === 'other' ? '#444' : contrastText(cells[s!])}>
+                    {letter}
+                  </text>
+                )}
+              </g>
             );
           })}
         </g>

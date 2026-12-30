@@ -1,0 +1,7 @@
+Isolate,MLST,Source,Ampicillin,Cefotaxime,Ciprofloxacin,Gentamicin,Meropenem,blaCTX-M,blaTEM,qnrS,stx2
+Lane 2,ST131,Urine,R,R,R,S,S,1,1,0,0
+Lane 3,ST131,Blood,R,R,R,I,S,1,1,0,0
+Lane 4,ST10,Food,R,S,S,S,S,0,1,1,0
+Lane 6,ST10,Food,S,S,I,S,S,0,0,1,0
+Lane 7,ST11,Cattle,S,S,S,S,S,0,0,0,1
+Lane 8,ST69,Urine,R,S,S,R,,0,1,0,0
