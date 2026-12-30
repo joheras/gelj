@@ -175,7 +175,9 @@ draw_ggtree <- function() {
     library(ggplot2)
     library(ggtree)
   })
-  p <- ggtree(ape::read.tree("tree.nwk"))
+  # ggtree sorts the branches unless told not to, and draws the first lane at the bottom: keep the order of GelJ Web.
+  p <- ggtree(ape::read.tree("tree.nwk"), ladderize = FALSE)
+  p$data$y <- n + 1 - p$data$y
   drawn <- as.data.frame(p$data)
   ends <- drawn[drawn$isTip, ]
   row_of <- function(id) ends$y[match(id, ends$label)]
