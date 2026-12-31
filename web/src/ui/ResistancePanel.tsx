@@ -46,7 +46,8 @@ export function ResistancePanel({ columns, available, onUseAll, isolates, groups
       </p>
     ) : (
       <p className="small">
-        These lanes have no susceptibilities or genes yet. Open <i>Susceptibility and genes</i> in the Dendrogram tab and press <i>Import isolate data…</i>
+        These lanes have no susceptibilities or genes yet. Open <i>Susceptibility and genes</i> in the Dendrogram tab and press <i>Import isolate data…</i> or{' '}
+        <i>Edit as a table…</i>
       </p>
     );
 

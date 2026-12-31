@@ -372,6 +372,25 @@ const EPIDEMIOLOGY: HelpTopic[] = [
     ),
   },
   {
+    title: 'Edit the data of the isolates as a table',
+    summary: 'Type or correct them without a file, or paste them from Excel.',
+    words: 'spreadsheet cells columns type paste antibiogram susceptibility genes MLST metadata',
+    body: (
+      <>
+        <p>
+          Compare the lanes, open <i>Susceptibility and genes</i> above the dendrogram and press <i>Edit as a table…</i>. There is one row per lane.
+        </p>
+        <ul>
+          <li>Add one or more columns, such as “Ampicillin, blaTEM”.</li>
+          <li>Paste a block of cells copied from a spreadsheet: it fills the table from the cell where you paste it.</li>
+          <li>Enter and the up and down arrows move along the column.</li>
+          <li>Emptying a cell deletes its value. Nothing changes until you save.</li>
+        </ul>
+        <p>To rename or remove a column that was already saved, open the experiment.</p>
+      </>
+    ),
+  },
+  {
     title: 'Import results of AMRFinderPlus, ABRicate or ResFinder',
     summary: 'The same dialog reads their files, several at once.',
     words: 'genome WGS AMR virulence VFDB CARD plasmid',

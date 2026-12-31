@@ -243,3 +243,50 @@ test('imports the results of a gene tool from several files', async ({ page }) =
   // The lanes of the other three isolates are not analysed, not absent.
   await expect(svg).toContainText('no value');
 });
+
+test('edits the isolate data as a table', async ({ page }) => {
+  await analyseSampleGel(page, 'My gel');
+  await page.getByRole('navigation').getByRole('button', { name: 'Compare' }).click();
+  await page.getByLabel('Search experiments').fill('My gel');
+  await page.keyboard.press('Escape'); // The list of experiments covers the button.
+  await button(page, /^Select 6 matching lanes/).click();
+  await button(page, 'Compare').and(page.locator('.primary')).click();
+  await page.getByText('Susceptibility and genes').click();
+  await button(page, 'Edit as a table…').click();
+  const dialog = page.getByRole('dialog', { name: 'Edit isolate data' });
+  await dialog.getByLabel('Names of the new columns').fill('Ampicillin, blaTEM');
+  await button(dialog, '+ Add columns').click();
+  const cell = (name: string) => dialog.getByRole('textbox', { name, exact: true });
+
+  // Typed, going down with Enter.
+  await cell('Ampicillin, Lane 2').fill('R');
+  await page.keyboard.press('Enter');
+  await expect(cell('Ampicillin, Lane 3')).toBeFocused();
+  // Pasted from a spreadsheet.
+  await cell('Ampicillin, Lane 3').evaluate((el) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', 'S\t1\r\nI\t0\r\n');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  await expect(cell('blaTEM, Lane 4')).toHaveValue('0');
+
+  // Leaving with changes asks first.
+  page.once('dialog', (d) => d.dismiss());
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  await button(dialog, 'Save 5 changes').click();
+  await expect(dialog).toBeHidden();
+  const svg = page.locator('.dendro-wrap svg');
+  await expect(svg).toContainText('Ampicillin');
+  await expect(svg).toContainText('blaTEM');
+
+  // Emptying a cell deletes its value, and it is still so after reloading.
+  await button(page, 'Edit as a table…').click();
+  await cell('Ampicillin, Lane 2').fill('');
+  await button(dialog, 'Save 1 change').click();
+  await expect(svg).not.toContainText('R: resistant');
+  await button(page, 'Edit as a table…').click();
+  await expect(cell('Ampicillin, Lane 2')).toHaveValue('');
+  await expect(cell('Ampicillin, Lane 3')).toHaveValue('S');
+  await expect(button(dialog, 'No changes')).toBeDisabled();
+});
