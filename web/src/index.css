@@ -423,6 +423,45 @@ table.grid tr.current td {
   background: var(--accent-soft);
 }
 
+table.isolate-table td {
+  min-width: 96px;
+}
+
+table.isolate-table td.edited {
+  background: var(--accent-soft);
+}
+
+table.isolate-table th {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+table.isolate-table thead th {
+  vertical-align: bottom;
+  z-index: 1;
+}
+
+table.isolate-table th .kind {
+  font-weight: 400;
+}
+
+/* The names of the lanes stay in view. */
+table.isolate-table tr > th:first-child {
+  position: sticky;
+  left: 0;
+  min-width: 90px;
+  z-index: 1;
+}
+
+table.isolate-table tbody th {
+  top: auto !important;
+  color: var(--text);
+}
+
+table.isolate-table thead tr > th:first-child {
+  z-index: 2;
+}
+
 input[type='text'].number-cell {
   width: 62px;
   padding: 4px 6px;

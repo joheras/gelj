@@ -7,9 +7,9 @@ import { rotate90 } from '../core/image';
 import { itolFiles } from '../core/itol';
 import { metaStrip, type MetaStrip } from '../core/metastrips';
 import { panelColours, panelColumns, panelKind } from '../core/panel';
-import type { JoinField, TargetLane } from '../core/isolatedata';
+import type { JoinField } from '../core/isolatedata';
 import { writeZip } from '../core/zip';
-import { extraFieldsOf, extraKey, extraName, extraValue, laneSearchText } from '../core/lanefields';
+import { extraFieldsOf, fieldSuggestions, extraKey, extraName, extraValue, laneSearchText } from '../core/lanefields';
 import { distanceMatrix, firmBands, isBandBased, isCoefficient, SIMILARITY_METHODS } from '../core/similarity';
 import {
   absoluteTolerance,
@@ -34,6 +34,7 @@ import { clusterColour, contrastText, DEFAULT_COLOURS, paletteOf, sameColours, t
 import { ColourEditor } from './ColourEditor';
 import { calibrationWarning } from './calibrations';
 import { IsolateImport } from './IsolateImport';
+import { IsolateTable, type TableLane } from './IsolateTable';
 import { ExperimentPicker, type PickerExperiment } from './ExperimentPicker';
 import { Dendrogram, type DendroCut, type DendroLeaf } from './Dendrogram';
 import { svgToPngBlob, svgToString } from './svgexport';
@@ -184,6 +185,7 @@ export function ComparePage({
   const [stripFields, setStripFields] = useState<Field[]>([]);
   const [panelFields, setPanelFields] = useState<Field[]>([]);
   const [importing, setImporting] = useState(false);
+  const [editingTable, setEditingTable] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
   const [isolateField, setIsolateField] = useState<Field | null>(null);
   const [cutOn, setCutOn] = useState(false);
@@ -476,10 +478,22 @@ export function ComparePage({
     const chosen = new Set(panelFields.map((f) => f.toLowerCase()));
     return result ? panelColumns(panelChoices.filter(([k]) => chosen.has(k.toLowerCase())).map(([k, header]) => ({ header, values: result.entries.map((e) => fieldValue(e, k)) }))) : [];
   }, [result, panelChoices, panelFields]);
-  const importLanes = useMemo<TargetLane[]>(
-    () => (result ? result.entries.filter((e) => !e.lane.isReference).map((e) => ({ key: e.key, experimentId: e.exp.id, lane: e.lane })) : []),
+  const importLanes = useMemo<TableLane[]>(
+    () => (result ? result.entries.filter((e) => !e.lane.isReference).map((e) => ({ key: e.key, experimentId: e.exp.id, experiment: e.exp.name, lane: e.lane })) : []),
     [result],
   );
+  /** User-defined fields of the experiments compared. */
+  const tableFields = useMemo(() => {
+    const ids = new Set(importLanes.map((l) => l.experimentId));
+    return extraFieldsOf(complete.filter((e) => ids.has(e.id)));
+  }, [importLanes, complete]);
+  /** Shows the outcome of an import or an edition, and draws the fields that it brought. */
+  const isolateDataSaved = (message: string, names: string[]) => {
+    setImporting(false);
+    setEditingTable(false);
+    setImportMessage(message);
+    setPanelFields((f) => [...f, ...names.map(extraKey).filter((k) => !f.some((x) => x.toLowerCase() === k.toLowerCase()))]);
+  };
 
   const exportItol = () => {
     if (!result) return;
@@ -968,6 +982,15 @@ export function ComparePage({
                     >
                       Import isolate data…
                     </button>
+                    <button
+                      disabled={!importLanes.length}
+                      onClick={() => {
+                        setImportMessage(null);
+                        setEditingTable(true);
+                      }}
+                    >
+                      Edit as a table…
+                    </button>
                     {panelChoices.length > 0 && (
                       <>
                         <button className="link" onClick={() => setPanelFields(panelChoices.map(([k]) => k))}>
@@ -1009,11 +1032,16 @@ export function ComparePage({
                   lanes={importLanes}
                   fields={isolateFields as [JoinField, string][]}
                   onClose={() => setImporting(false)}
-                  onDone={(message, names) => {
-                    setImporting(false);
-                    setImportMessage(message);
-                    setPanelFields((f) => [...f, ...names.map(extraKey).filter((k) => !f.some((x) => x.toLowerCase() === k.toLowerCase()))]);
-                  }}
+                  onDone={isolateDataSaved}
+                />
+              )}
+              {editingTable && (
+                <IsolateTable
+                  lanes={importLanes}
+                  fields={tableFields}
+                  suggestions={fieldSuggestions(complete, tableFields)}
+                  onClose={() => setEditingTable(false)}
+                  onDone={isolateDataSaved}
                 />
               )}
               <div className="result-tabs">

@@ -45,8 +45,8 @@ as JSON backups. It is designed to be hosted as a static site on GitHub Pages.
     is not built in; its sizes can be pasted when defining a marker.
   - **Colour strips**: metadata fields drawn as columns of colours next to the dendrogram, with a legend, saved with the comparison.
   - **Susceptibility and gene panel**: S/I/R results and presence/absence of genes drawn next to the dendrogram, in the exports and
-    the report. They are lane fields, typed or imported from a table with one row per isolate (`src/core/isolatedata.ts`, sample in
-    `public/samples/isolate-data.csv`), joined by strain number, lane name or any field. Breakpoints are not applied.
+    the report. They are lane fields, edited in a table (`src/core/isolatetable.ts`) or imported from one with one row per isolate
+    (`src/core/isolatedata.ts`, sample in `public/samples/isolate-data.csv`), joined by strain number, lane name or any field. Breakpoints are not applied.
   - **iTOL export**: ZIP with the tree (Newick), labels, clusters, colour strips, susceptibilities and genes as iTOL annotation files.
   - **Bootstrap** support of the branches (band classes or blocks of the profile resampled with replacement),
     shown on the dendrogram and written in the Newick export.
